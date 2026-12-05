@@ -62,6 +62,8 @@ const showBackdrop = async () => {
 	await act(async () => { jest.advanceTimersByTime(600); });
 };
 
+const saverUp = (container) => container.innerHTML.length > 0;
+
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
@@ -105,4 +107,38 @@ test('a hidden screensaver leaves OK alone', () => {
 	render(<Harness hidden onPlayItem={onPlayItem} />);
 	expect(press('keydown').reachedBelow).toBe(true);
 	expect(onPlayItem).not.toHaveBeenCalled();
+});
+
+describe('coloured keys', () => {
+	test('green and yellow hand the title on screen to the app, and the screensaver stays up', async () => {
+		const onColorKey = jest.fn(async () => null);
+		const {container} = render(<Harness onPlayItem={jest.fn()} onColorKey={onColorKey} />);
+		await showBackdrop();
+		const green = press('keydown', 404);
+		expect(onColorKey).toHaveBeenLastCalledWith('green', expect.objectContaining({Id: MOVIE.Id}));
+		expect(green.reachedBelow).toBe(false);
+		expect(saverUp(container)).toBe(true);
+		press('keydown', 405);
+		expect(onColorKey).toHaveBeenLastCalledWith('yellow', expect.objectContaining({Id: MOVIE.Id}));
+		expect(saverUp(container)).toBe(true);
+	});
+
+	test('the message the app hands back shows over the screensaver, then goes', async () => {
+		const {container} = render(<Harness onPlayItem={jest.fn()} onColorKey={async () => 'Added to Watchlist: Some Film'} />);
+		await showBackdrop();
+		press('keydown', 404);
+		await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+		expect(container.textContent).toContain('Added to Watchlist: Some Film');
+		await act(async () => { jest.advanceTimersByTime(3600); });
+		expect(container.textContent).not.toContain('Added to Watchlist');
+	});
+
+	test('before a title shows, the keys only wake the screen', async () => {
+		const onColorKey = jest.fn();
+		render(<Harness onColorKey={onColorKey} />);
+		await startSaver();
+		expect(press('keydown', 404).reachedBelow).toBe(false);
+		expect(onColorKey).not.toHaveBeenCalled();
+		expect(press('keydown', 404).reachedBelow).toBe(true);
+	});
 });

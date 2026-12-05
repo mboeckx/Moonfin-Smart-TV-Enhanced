@@ -56,6 +56,7 @@ import DetailScrollPage from './DetailScrollPage';
 import {sideNavRoom} from './sideNavRoom';
 import DetailBackdrop from './DetailBackdrop';
 import DetailActionButtons from './DetailActionButtons';
+import useWatchlistToggle from './useWatchlistToggle';
 import DetailTrackModals from './DetailTrackModals';
 import DetailDialogs from './DetailDialogs';
 import SeerrDialogs from './SeerrDialogs';
@@ -303,6 +304,8 @@ const Details = ({
 	const trailerBackRef = useRef(null);
 	const reviewBackRef = useRef(null);
 	const modals = useDetailsModals({backHandlerRef, onArtworkClosed: refreshItem, seerrBackRef, overviewBackRef, spotlightBackRef, trailerBackRef, reviewBackRef});
+	// Patched: the film or series on the watchlist playlist, toggled from its page.
+	const watchlist = useWatchlistToggle({item: seerrOnly ? null : item, api: effectiveApi, onToast: showToast});
 	const {activeModal, openModal, closeModal, advancedResumeRef} = modals;
 
 	const trailer = useDetailsTrailer({
@@ -1346,6 +1349,36 @@ const Details = ({
 		</>
 	);
 
+	// Patched: every layout opens a playlist on its own page, which has the poster view and
+	// sorting. The other layouts only showed a playlist as a plain list of names.
+	if (isPlaylist) {
+		const toast = toastMessage
+			? <div className={css.toast} onAnimationEnd={handleToastEnd}>{toastMessage}</div>
+			: null;
+		return (
+			<DetailScrollPage backdrop={backdrop} scrollerRef={pageScrollerRef} onScrollTo={handlePageScrollTo} sideRoom={sideRoom} footer={<>{toast}{overlays}</>}>
+				<PlaylistScreen
+					item={item}
+					serverUrl={effectiveServerUrl}
+					showsSection={showsSection}
+					posterUrl={posterUrl}
+					genres={genres}
+					playlistItems={playlistItems}
+					onPlay={handlePlay}
+					onShuffle={handlePlaylistShuffle}
+					onToggleFavorite={handleToggleFavorite}
+					onItemSelect={handlePlaylistItemSelect}
+					playlistMenu={playlistMenu}
+					onItemKeyDown={handlePlaylistItemKeyDown}
+					onFocusRow={handleButtonRowFocus}
+					spotlightBackRef={spotlightBackRef}
+					onOpenItem={onSelectItem}
+					onDelete={item.CanDelete ? modals.handleOpenDeleteDialog : null}
+				/>
+			</DetailScrollPage>
+		);
+	}
+
 	if (detailStyle !== 'v1') {
 		// Spotlight, Minimalist, Nouveau, Stage, Premiere and Frost have no track list, so a playlist always gets Modern's.
 		const DetailContent = quickLook
@@ -1437,6 +1470,7 @@ const Details = ({
 					handleOpenVersionModal={modals.handleOpenVersionModal}
 					handleOpenAudioModal={modals.handleOpenAudioModal}
 					handleOpenSubtitleModal={modals.handleOpenSubtitleModal}
+					watchlist={watchlist}
 					handleOpenPlaylistModal={modals.handleOpenPlaylistModal}
 					handleOpenCollectionModal={canAddToCollection ? modals.handleOpenCollectionModal : null}
 					handleOpenIdentifyModal={canIdentify ? modals.handleOpenIdentifyModal : null}
@@ -1495,32 +1529,6 @@ const Details = ({
 					canFavorite={offersFavorite(true, effectiveServerUrl)}
 					isFavorite={Boolean(item.UserData?.IsFavorite)}
 					onToggleFavorite={handleToggleFavorite}
-				/>
-			</DetailScrollPage>
-		);
-	}
-
-	if (isPlaylist) {
-		const toast = toastMessage
-			? <div className={css.toast} onAnimationEnd={handleToastEnd}>{toastMessage}</div>
-			: null;
-		return (
-			<DetailScrollPage backdrop={backdrop} scrollerRef={pageScrollerRef} onScrollTo={handlePageScrollTo} sideRoom={sideRoom} footer={toast}>
-				<PlaylistScreen
-					item={item}
-					serverUrl={effectiveServerUrl}
-					showsSection={showsSection}
-					posterUrl={posterUrl}
-					genres={genres}
-					playlistItems={playlistItems}
-					onPlay={handlePlay}
-					onShuffle={handlePlaylistShuffle}
-					onToggleFavorite={handleToggleFavorite}
-					onItemSelect={handlePlaylistItemSelect}
-					playlistMenu={playlistMenu}
-					onItemKeyDown={handlePlaylistItemKeyDown}
-					onFocusRow={handleButtonRowFocus}
-					spotlightBackRef={spotlightBackRef}
 				/>
 			</DetailScrollPage>
 		);
@@ -1625,6 +1633,7 @@ const Details = ({
 			onOpenVersionModal={modals.handleOpenVersionModal}
 			onOpenAudioModal={modals.handleOpenAudioModal}
 			onOpenSubtitleModal={modals.handleOpenSubtitleModal}
+			watchlist={watchlist}
 			onTrailer={trailer.handleTrailer}
 			onToggleWatched={handleToggleWatched}
 			onToggleFavorite={handleToggleFavorite}

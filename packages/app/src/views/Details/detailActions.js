@@ -63,7 +63,7 @@ export const detailActionCatalogue = (props) => {
 		handleOpenVersionModal, handleOpenAudioModal, handleOpenSubtitleModal, handleOpenPlaylistModal,
 		handleOpenCollectionModal, handleOpenDeleteDialog, handleOpenIdentifyModal,
 		canChangeArtwork, handleOpenArtworkModal, handleOpenPersonDisplayModal, handleKeepAsComplete,
-		handleArchive, isArchived, archiveBusy, handleSoftDelete, isSoftDeleted, softDeleteBusy
+		handleArchive, isArchived, archiveBusy, handleSoftDelete, isSoftDeleted, softDeleteBusy, watchlist
 	} = props;
 
 	// Asking and taking back are separate buttons sharing one arrangement
@@ -116,6 +116,8 @@ export const detailActionCatalogue = (props) => {
 		{id: 'watchWithGroup', when: inSyncPlayGroup && !isBook && !isPerson, render: () => <ActionButton path={DETAIL_ICON_PATHS.group} label={$L('Watch with group')} onClick={onWatchWithGroup} spotlightId="details-watch-with-group-btn" />},
 		{id: 'watched', when: !isPerson, render: () => <ActionButton path={DETAIL_ICON_PATHS.watched} label={played ? $L('Watched') : $L('Mark as Watched')} active={played} onClick={handleToggleWatched} spotlightId="details-watched-btn" />},
 		{id: 'favorite', when: offersFavorite(isPerson, effectiveServerUrl), render: () => <ActionButton path={DETAIL_ICON_PATHS.favorite} label={isFavorite ? $L('Favorited') : $L('Favorite')} active={isFavorite} onClick={handleToggleFavorite} spotlightId="details-favorite-btn" />},
+		// Patched: the film or series on the watchlist playlist.
+		{id: 'watchlist', when: Boolean(watchlist), render: () => <ActionButton path={watchlist.on ? DETAIL_ICON_PATHS.watchlistOn : DETAIL_ICON_PATHS.watchlist} label={watchlist.on ? $L('On My Watchlist') : $L('Add to My Watchlist')} active={watchlist.on} onClick={watchlist.toggle} spotlightId="details-watchlist-btn" />},
 		{id: 'personDisplay', when: isPerson && Boolean(handleOpenPersonDisplayModal), render: () => <ActionButton path={DETAIL_ICON_PATHS.tune} label={$L('Display')} onClick={handleOpenPersonDisplayModal} />},
 		{id: 'personalRating', when: showsPersonalRating, render: () => <ActionButton path={personalRatingIconPath(personalRatingStyle, item.UserData)} label={personalRatingLabel(personalRatingStyle, item.UserData)} onClick={handleOpenRatingDialog} spotlightId="details-rating-btn" />},
 		{id: 'goToSeries', when: offersGoToSeries(props), render: () => <ActionButton path={DETAIL_ICON_PATHS.series} label={$L('Go to Series')} onClick={handleGoToSeries} />},

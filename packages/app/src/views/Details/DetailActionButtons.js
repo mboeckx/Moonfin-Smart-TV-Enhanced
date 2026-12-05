@@ -83,6 +83,7 @@ const DetailActionButtons = ({
 	onSoftDelete,
 	isSoftDeleted,
 	softDeleteBusy,
+	watchlist,
 	maxVisibleButtons,
 	overflowAsMenu
 }) => {
@@ -213,6 +214,15 @@ const DetailActionButtons = ({
 					<BtnIcon path={DETAIL_ICON_PATHS.favorite} stateClass={item.UserData?.IsFavorite ? css.favorited : ''}/>
 				</div>
 				<span className={css.btnLabel}>{item.UserData?.IsFavorite ? $L('Favorited') : $L('Favorite')}</span>
+			</SpottableDiv>
+		)},
+		// Patched: the film or series on the watchlist playlist.
+		{id: 'watchlist', when: Boolean(watchlist), render: () => (
+			<SpottableDiv className={css.btnWrapper} onClick={watchlist.toggle} spotlightId="details-watchlist-btn">
+				<div className={css.btnAction}>
+					<BtnIcon path={watchlist.on ? DETAIL_ICON_PATHS.watchlistOn : DETAIL_ICON_PATHS.watchlist} stateClass={watchlist.on ? css.favorited : ''}/>
+				</div>
+				<span className={css.btnLabel}>{watchlist.on ? $L('On My Watchlist') : $L('Add to My Watchlist')}</span>
 			</SpottableDiv>
 		)},
 		{id: 'personalRating', when: showsPersonalRating, render: () => (
