@@ -12,6 +12,13 @@ const HOME_ROW_DELAY = 1500;
 export const fadeInStartStep = (current, target, steps) =>
 	(target > 0 ? Math.floor(Math.min(steps - 1, Math.max(0, (current / target) * steps))) : 0);
 
+// Patched: titles the server said have no theme song, kept for as long as the app runs, so
+// opening one again skips the lookup. Keyed by server too, since ids are per server. Only a
+// clean empty answer goes in here; a failed lookup is asked again next time.
+const titlesWithoutTheme = new Set();
+const themeKey = (itemId) => `${jellyfinApi.getServerUrl() || ''}|${itemId}`;
+export const forgetThemeMisses = () => titlesWithoutTheme.clear();
+
 // A Plex theme's id is the path it plays from.
 const buildAudioUrl = (itemId) => {
 	const server = jellyfinApi.getServerUrl();
@@ -114,11 +121,13 @@ export const useThemeMusic = () => {
 		}
 
 		stopImmediate();
+		if (titlesWithoutTheme.has(themeKey(itemId))) return;
 		currentItemIdRef.current = itemId;
 
 		try {
 			const result = await jellyfinApi.api.getThemeSongs(itemId, true);
 			const songs = result?.Items || [];
+			if (result && Array.isArray(result.Items) && songs.length === 0) titlesWithoutTheme.add(themeKey(itemId));
 			if (songs.length === 0 || currentItemIdRef.current !== itemId || heldRef.current) return;
 
 			const song = songs[Math.floor(Math.random() * songs.length)];

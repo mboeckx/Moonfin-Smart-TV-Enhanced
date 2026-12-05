@@ -56,6 +56,9 @@ import AccountModal from '../components/AccountModal';
 import ExitDialog from '../components/ExitDialog';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Screensaver from '../components/Screensaver';
+import {resetLibraryFilters} from '../services/libraryFilterReset';
+import {forgetCachedListItem} from '../services/libraryListCache';
+import {addToWatchlist, watchlistMessage} from '../services/watchlistPlaylist';
 import SeasonalTheme from '../components/SeasonalTheme';
 import NoConnection from '../components/NoConnection/NoConnection';
 import SyncPlayDialog from '../components/SyncPlayDialog';
@@ -388,6 +391,8 @@ const AppContent = (props) => {
 	const cleanupHandlersRef = useRef(null);
 	const backHandlerRef = useRef(null);
 	const itemMenuBackRef = useRef(null);
+	// Patched: how the app opens the artwork dialog for the title on the screensaver.
+	const itemMenuControlsRef = useRef(null);
 	// An open Atlas panel, Reel or Mosaic closes on Back before the page under it hears it.
 	const navBackRef = useRef(null);
 	const detailsItemStackRef = useRef([]);
@@ -1059,6 +1064,19 @@ const AppContent = (props) => {
 		}
 	}, [panelHistory, panelIndex]);
 
+	// Patched: reaching the home screen, by back or the home button, clears the library filters,
+	// so a library opened from home starts unfiltered.
+	useEffect(() => {
+		if (panelIndex === PANELS.BROWSE) resetLibraryFilters();
+	}, [panelIndex]);
+
+	// Patched: a title deleted from its page leaves the remembered library grid before back
+	// returns to it.
+	const handleItemDeleted = useCallback(() => {
+		forgetCachedListItem(selectedItem?.Id);
+		handleBack();
+	}, [selectedItem, handleBack]);
+
 	const quickLookShown = Boolean(quickLook) && quickLook.panel === panelIndex;
 
 	// A drawer belongs to the panel it opened over, so any other way off that panel closes it.
@@ -1077,6 +1095,12 @@ const AppContent = (props) => {
 			if (document.body.contains(target)) Spotlight.focus(target);
 		});
 	}, []);
+
+	// Patched: a title deleted from Quick Look leaves the remembered library grid too.
+	const handleQuickLookDeleted = useCallback(() => {
+		forgetCachedListItem(quickLookRef.current?.item?.Id);
+		closeQuickLook();
+	}, [closeQuickLook]);
 
 	// Notes where focus came from as it enters the drawer from the panel underneath: the card it was
 	// opened from, or the one the panel put focus back on after a page opened over the drawer closed.
@@ -1404,6 +1428,28 @@ const AppContent = (props) => {
 		if (action === 'details') handleSelectItem(item);
 		else if (action === 'play') handlePlayFromMenu(item);
 	}, [dismissScreensaver, handlePlayFromMenu, handleSelectItem, settings.screensaverEnterAction]);
+
+	// Patched: yellow opens the artwork dialog for the title on the screensaver, green puts it
+	// on the Watchlist playlist. What comes back is shown over the screensaver; green leaves the
+	// screensaver running, yellow closes it to show the dialog.
+	const handleScreensaverColorKey = useCallback(async (color, item) => {
+		if (color === 'yellow') {
+			const controls = itemMenuControlsRef.current;
+			if (!controls || !controls.canChangeArtwork(item)) return $L('Only administrators can change artwork');
+			dismissScreensaver();
+			controls.openArtwork(item);
+			return null;
+		}
+		if (color === 'green') {
+			try {
+				return watchlistMessage(await addToWatchlist(api, item), item, $L);
+			} catch (err) {
+				console.error('[Screensaver] Watchlist add failed:', err);
+				return watchlistMessage(null, item, $L);
+			}
+		}
+		return null;
+	}, [api, dismissScreensaver]);
 
 	useEffect(() => {
 		const onDeepLink = (e) => setDeepLink(e.detail || null);
@@ -2492,7 +2538,7 @@ const AppContent = (props) => {
 					<TopNav {...navProps} hideForTrailer={trailerHidesChrome || detailsHidesNavbar} />
 				</Suspense>
 			) : null}
-			<ItemMenuProvider onPlay={handlePlayFromMenu} onOpenItem={handleSelectItem} backRef={itemMenuBackRef}>
+			<ItemMenuProvider onPlay={handlePlayFromMenu} onOpenItem={handleSelectItem} backRef={itemMenuBackRef} controlsRef={itemMenuControlsRef}>
 				<Suspense fallback={<PanelLoader />}>
 					<Panels index={panelIndex} noCloseButton noAnimation>
 						<Panel>
@@ -2509,7 +2555,7 @@ const AppContent = (props) => {
 									onSelectItem={handleSelectItem}
 									onSelectPerson={handleSelectPerson}
 									onSelectStudio={handleSelectStudio}
-									onItemDeleted={handleBack}
+									onItemDeleted={handleItemDeleted}
 									onOpenWatchParty={openWatchParty}
 									autoPlay={detailsAutoPlay}
 									onAutoPlayed={handleAutoPlayed}
@@ -2794,7 +2840,7 @@ const AppContent = (props) => {
 								onSelectItem={handleSelectItem}
 								onSelectPerson={handleSelectPerson}
 								onSelectStudio={handleSelectStudio}
-								onItemDeleted={closeQuickLook}
+								onItemDeleted={handleQuickLookDeleted}
 								autoPlay={quickLook.autoPlay}
 								onAutoPlayed={handleQuickLookAutoPlayed}
 								seerrNav={seerrNav}
@@ -2927,6 +2973,8 @@ const AppContent = (props) => {
 				includeArchive={settings.screensaverIncludeArchive === true}
 				onDismiss={dismissScreensaver}
 				onPlayItem={panelIndex === PANELS.PLAYER ? undefined : handleScreensaverEnter}
+				onColorKey={panelIndex === PANELS.PLAYER ? undefined : handleScreensaverColorKey}
+				shuffleLibrary={settings.screensaverShuffleLibrary !== false}
 				keyHandlerRef={screensaverKeyRef}
 				serverUrl={serverUrl}
 			/>

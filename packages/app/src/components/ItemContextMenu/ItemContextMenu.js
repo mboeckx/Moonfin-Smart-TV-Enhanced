@@ -30,6 +30,7 @@ import ChangeArtworkModal from '../ChangeArtworkModal';
 import IdentifyModal from '../IdentifyModal';
 import {iconViewBox} from '../icons/iconViewBox';
 import {hideFromNextUp, hideFromResume, itemMenuActions, MEDIA_TYPES} from './itemMenuActions';
+import {toggleWatchlist, watchlistMessage, watchlistTarget} from '../../services/watchlistPlaylist';
 
 import css from './ItemContextMenu.module.less';
 
@@ -85,7 +86,7 @@ const canManageCollectionsOf = (item, user, serverUrl) => {
 // Holds the long press menu for every card in the app, along with the dialogs its entries open.
 // A card asks for it through useItemMenu. `backRef` is how the app's back key reaches whatever
 // is open here before it reaches the screen underneath.
-export const ItemMenuProvider = ({children, onPlay, onOpenItem, backRef}) => {
+export const ItemMenuProvider = ({children, onPlay, onOpenItem, backRef, controlsRef}) => {
 	const {user, serverUrl, hasMultipleServers} = useAuth();
 	const {settings, updateSetting, updateSettings} = useSettings();
 	const [menu, setMenu] = useState(null);
@@ -405,7 +406,46 @@ export const ItemMenuProvider = ({children, onPlay, onOpenItem, backRef}) => {
 		};
 	}, [backRef, dialog, menu, closeDialog, closeMenu]);
 
-	const value = useMemo(() => ({open, canOpen}), [open, canOpen]);
+	// Patched: lets the app open the artwork dialog for a title that isn't on a card, such as
+	// the one the screensaver shows. The full record is read first, since the dialog shows the
+	// images the title currently has.
+	useEffect(() => {
+		if (!controlsRef) return undefined;
+		controlsRef.current = {
+			canChangeArtwork: (item) => actionsFor(item).some((action) => action.id === 'changeArtwork'),
+			openArtwork: async (item) => {
+				if (!item) return;
+				const api = getApiForItem(item) || activeApi;
+				const full = await api.getItem(item.Id).catch(() => null);
+				returnFocusRef.current = Spotlight.getCurrent();
+				setDialog({kind: 'artwork', item: full ? {...item, ...full} : item, api});
+			}
+		};
+		return () => {
+			controlsRef.current = null;
+		};
+	}, [controlsRef, actionsFor]);
+
+	// Patched: the green key on a card puts its film or series on the watchlist, or takes it off.
+	// What happened shows as a toast, the same one the menu's own actions use.
+	const watchlistBusyRef = useRef(false);
+	const toggleCardWatchlist = useCallback(async (item) => {
+		const target = watchlistTarget(item);
+		if (!target || watchlistBusyRef.current) return false;
+		watchlistBusyRef.current = true;
+		try {
+			const api = getApiForItem(item) || activeApi;
+			showToast(watchlistMessage(await toggleWatchlist(api, target), target, $L));
+		} catch (err) {
+			console.error('[ItemMenu] Watchlist change failed:', err);
+			showToast(watchlistMessage(null, target, $L));
+		} finally {
+			watchlistBusyRef.current = false;
+		}
+		return true;
+	}, [showToast]);
+
+	const value = useMemo(() => ({open, canOpen, toggleWatchlist: toggleCardWatchlist}), [open, canOpen, toggleCardWatchlist]);
 
 	return (
 		<ItemMenuContext.Provider value={value}>

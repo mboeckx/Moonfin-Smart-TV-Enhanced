@@ -1,4 +1,4 @@
-import {useState, useEffect, useRef, useCallback} from 'react';
+import {useState, useEffect, useRef, useCallback, useMemo} from 'react';
 import {getImageUrl, getBackdropId, getLogoUrl} from '../../utils/helpers';
 import {autocropLogoUrl} from '../../utils/logoAutocrop';
 import {formatClockTime, shiftedNow} from '../../utils/clock';
@@ -15,6 +15,10 @@ const BACKDROP_INTERVAL = 30000;
 const BACKDROP_BATCH_SIZE = 60;
 export const RUNNER_BASE_SIZE = 96;
 export const CLOCK_FONT_SIZE = 32;
+// Patched: only the Tizen key table names the colour keys, and 404 and 405 are what Samsung and
+// LG remotes send for green and yellow, so those stand in elsewhere.
+const GREEN_KEY = KEYS.GREEN || 404;
+const YELLOW_KEY = KEYS.YELLOW || 405;
 
 const SORT_FIELDS = ['DateCreated', 'CommunityRating'];
 const SORT_ORDERS = ['Descending', 'Ascending'];
@@ -55,7 +59,37 @@ const viewMatchesContentType = (collectionType, contentType) => {
 	return LIBRARY_TYPES.indexOf(collectionType) !== -1;
 };
 
-const loadBackdropBatch = async ({contentType, libraryIds, collectionIds, excludedGenres, maxRating, includeArchive}) => {
+// Patched: titles shown lately, kept for as long as the app runs, so shuffling the whole
+// library doesn't bring the same one back within a session.
+const RECENT_LIMIT = 150;
+const recentlyShown = [];
+const rememberShown = (id) => {
+	if (!id) return;
+	const at = recentlyShown.indexOf(id);
+	if (at !== -1) recentlyShown.splice(at, 1);
+	recentlyShown.push(id);
+	if (recentlyShown.length > RECENT_LIMIT) recentlyShown.shift();
+};
+export const forgetRecentlyShown = () => { recentlyShown.length = 0; };
+
+// Patched: the backdrop to show for an item: a random one of its own when it has several,
+// otherwise its parent's. The tag goes in the url so the server lets the TV cache the picture.
+export const pickBackdrop = (item, randomIndex) => {
+	if (!item) return null;
+	const own = item.BackdropImageTags || [];
+	if (own.length > 0) {
+		const index = randomIndex ? Math.floor(Math.random() * own.length) : 0;
+		return {id: item.Id, index, tag: own[index]};
+	}
+	const parent = item.ParentBackdropImageTags || [];
+	if (item.ParentBackdropItemId && parent.length > 0) {
+		const index = randomIndex ? Math.floor(Math.random() * parent.length) : 0;
+		return {id: item.ParentBackdropItemId, index, tag: parent[index]};
+	}
+	return null;
+};
+
+const loadBackdropBatch = async ({contentType, libraryIds, collectionIds, excludedGenres, maxRating, includeArchive, shuffleLibrary}) => {
 	// The Archive plugin's soft delete library never shows here, and its archive only when the
 	// viewer asked for it.
 	const shelves = await readArchiveInfo(jellyfinApi.api);
@@ -69,12 +103,14 @@ const loadBackdropBatch = async ({contentType, libraryIds, collectionIds, exclud
 			.filter(Boolean);
 	}
 
+	// Patched: shuffle asks the server for a random draw from the whole library. The original
+	// way sorts by date added or rating and reads near one end, which never reaches the middle.
 	const query = {
 		IncludeItemTypes: includeItemTypesFor(contentType),
 		ExcludeItemTypes: 'BoxSet',
 		Recursive: true,
-		SortBy: pickOne(SORT_FIELDS),
-		SortOrder: pickOne(SORT_ORDERS),
+		SortBy: shuffleLibrary ? 'Random' : pickOne(SORT_FIELDS),
+		SortOrder: shuffleLibrary ? 'Ascending' : pickOne(SORT_ORDERS),
 		Limit: BACKDROP_BATCH_SIZE,
 		Fields: ITEM_FIELDS,
 		EnableTotalRecordCount: false,
@@ -84,7 +120,7 @@ const loadBackdropBatch = async ({contentType, libraryIds, collectionIds, exclud
 		query.MaxOfficialRating = RATING_MAP[maxRating];
 	}
 
-	const startIndex = pickOne(START_OFFSETS);
+	const startIndex = shuffleLibrary ? 0 : pickOne(START_OFFSETS);
 
 	const fetchFrom = async (parentId) => {
 		const run = (start) => {
@@ -109,6 +145,14 @@ const loadBackdropBatch = async ({contentType, libraryIds, collectionIds, exclud
 		return !(item.Genres || []).some(genre => excluded.indexOf(genre) !== -1);
 	});
 
+	if (shuffleLibrary) {
+		// Fresh titles first. A small library runs out of them, so the recent ones fill in
+		// behind rather than leaving the screen empty.
+		const fresh = items.filter(item => recentlyShown.indexOf(item.Id) === -1);
+		const recent = items.filter(item => recentlyShown.indexOf(item.Id) !== -1);
+		return fresh.concat(recent).slice(0, BACKDROP_BATCH_SIZE);
+	}
+
 	return items.slice(0, BACKDROP_BATCH_SIZE);
 };
 
@@ -130,7 +174,9 @@ const Screensaver = ({
 	includeArchive = false,
 	onDismiss,
 	onPlayItem,
+	onColorKey,
 	keyHandlerRef,
+	shuffleLibrary = true,
 	serverUrl
 }) => {
 	const showLibrary = backdrop === 'library';
@@ -151,6 +197,11 @@ const Screensaver = ({
 	const facingRef = useRef(false);
 
 	const [currentItem, setCurrentItem] = useState(null);
+	// Patched: picked once per title shown, so a re-render doesn't swap the picture mid-fade.
+	const currentBackdrop = useMemo(() => pickBackdrop(currentItem, shuffleLibrary), [currentItem, shuffleLibrary]);
+	useEffect(() => {
+		if (shuffleLibrary && currentItem) rememberShown(currentItem.Id);
+	}, [currentItem, shuffleLibrary]);
 	const [backdropVisible, setBackdropVisible] = useState(false);
 	const [batchReady, setBatchReady] = useState(false);
 	const [croppedLogo, setCroppedLogo] = useState(null);
@@ -216,7 +267,8 @@ const Screensaver = ({
 			collectionIds: collectionKey ? collectionKey.split(',') : [],
 			excludedGenres: genreKey ? genreKey.split(',') : [],
 			maxRating,
-			includeArchive
+			includeArchive,
+			shuffleLibrary
 		};
 
 		const fetchItems = async () => {
@@ -240,7 +292,7 @@ const Screensaver = ({
 			cancelled = true;
 			clearTimeout(initialTimer);
 		};
-	}, [visible, showLibrary, serverUrl, contentType, libraryKey, collectionKey, genreKey, maxRating, includeArchive]);
+	}, [visible, showLibrary, serverUrl, contentType, libraryKey, collectionKey, genreKey, maxRating, includeArchive, shuffleLibrary]);
 
 	useEffect(() => {
 		if (!visible || !showLibrary || !serverUrl || !batchReady) return;
@@ -251,7 +303,8 @@ const Screensaver = ({
 			collectionIds: collectionKey ? collectionKey.split(',') : [],
 			excludedGenres: genreKey ? genreKey.split(',') : [],
 			maxRating,
-			includeArchive
+			includeArchive,
+			shuffleLibrary
 		};
 
 		const cycle = async () => {
@@ -283,7 +336,7 @@ const Screensaver = ({
 				clearInterval(backdropTimerRef.current);
 			}
 		};
-	}, [visible, showLibrary, serverUrl, batchReady, contentType, libraryKey, collectionKey, genreKey, maxRating, includeArchive]);
+	}, [visible, showLibrary, serverUrl, batchReady, contentType, libraryKey, collectionKey, genreKey, maxRating, includeArchive, shuffleLibrary]);
 
 	useEffect(() => {
 		if (!visible || !bounces || !box || !boxRef.current) return;
@@ -307,9 +360,22 @@ const Screensaver = ({
 	onPlayItemRef.current = onPlayItem;
 	const onDismissRef = useRef(onDismiss);
 	onDismissRef.current = onDismiss;
+	const onColorKeyRef = useRef(onColorKey);
+	onColorKeyRef.current = onColorKey;
 	const visibleRef = useRef(visible);
 	visibleRef.current = visible;
 	const swallowEnterUpRef = useRef(false);
+
+	// Patched: a short message over the screensaver, for what a coloured key did.
+	const [notice, setNotice] = useState(null);
+	const noticeTimerRef = useRef(null);
+	const showNotice = useCallback((message) => {
+		if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+		setNotice({message, key: Date.now()});
+		noticeTimerRef.current = setTimeout(() => setNotice(null), 3500);
+	}, []);
+	useEffect(() => () => { if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current); }, []);
+	useEffect(() => { if (!visible) setNotice(null); }, [visible]);
 
 	// The app's inactivity listener hands the presses made while the screensaver is up to this
 	// first (keyHandlerRef); one it returns true for goes no further.
@@ -317,7 +383,17 @@ const Screensaver = ({
 		if (!keyHandlerRef) return undefined;
 		const isEnter = (e) => (e.keyCode || e.which) === KEYS.ENTER;
 		const handler = (e) => {
-			if (!visibleRef.current || !onPlayItemRef.current || !isEnter(e)) return false;
+			if (!visibleRef.current) return false;
+			const code = e.keyCode || e.which;
+			// Patched: yellow and green act on the title on screen.
+			if (onColorKeyRef.current && shownItemRef.current && (code === GREEN_KEY || code === YELLOW_KEY)) {
+				const color = code === GREEN_KEY ? 'green' : 'yellow';
+				Promise.resolve(onColorKeyRef.current(color, shownItemRef.current))
+					.then((message) => { if (message && visibleRef.current) showNotice(message); })
+					.catch(() => {});
+				return true;
+			}
+			if (!onPlayItemRef.current || !isEnter(e)) return false;
 			swallowEnterUpRef.current = true;
 			const item = shownItemRef.current;
 			if (item) onPlayItemRef.current(item);
@@ -336,7 +412,7 @@ const Screensaver = ({
 			if (keyHandlerRef.current === handler) keyHandlerRef.current = null;
 			window.removeEventListener('keyup', handleKeyUp, true);
 		};
-	}, [keyHandlerRef]);
+	}, [keyHandlerRef, showNotice]);
 
 	const handleInteraction = useCallback((e) => {
 		e.preventDefault();
@@ -349,8 +425,9 @@ const Screensaver = ({
 	const dimmingAlpha = Math.max(0, Math.min(100, dimmingLevel)) / 100;
 	const clockAlpha = 1 - (dimmingAlpha * 0.7);
 
-	const backdropId = currentItem ? getBackdropId(currentItem) : null;
-	const backdropUrl = backdropId ? getImageUrl(serverUrl, backdropId, 'Backdrop', {maxWidth: 1920, quality: 80}) : null;
+	const backdropUrl = currentBackdrop
+		? getImageUrl(serverUrl, currentBackdrop.id, `Backdrop/${currentBackdrop.index}`, {maxWidth: 1920, quality: 80, tag: currentBackdrop.tag})
+		: null;
 	const displayLogoUrl = croppedLogo?.url || currentItemLogoUrl;
 
 	const renderComponent = () => {
@@ -408,6 +485,8 @@ const Screensaver = ({
 			)}
 
 			{isGradientBackdrop(backdrop) && <ScreensaverGradient backdrop={backdrop} />}
+
+			{notice && <div key={notice.key} className={css.notice}>{notice.message}</div>}
 
 			{showLibrary && !backdropUrl && (
 				<div className={css.logoContainerCentered}>

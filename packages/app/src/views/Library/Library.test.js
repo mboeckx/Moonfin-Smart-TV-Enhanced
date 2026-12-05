@@ -3,6 +3,7 @@ import Spotlight from '@enact/spotlight';
 
 import {getFromStorage, saveToStorage} from '../../services/storage';
 import Library from './Library';
+import {clearListCache} from '../../services/libraryListCache';
 
 const mockApi = {getItems: jest.fn(), getQueryFilters: jest.fn(), getLibraries: jest.fn()};
 const mockAuth = {api: mockApi, serverUrl: 'http://server', serverType: 'jellyfin'};
@@ -66,6 +67,8 @@ const settle = async () => {
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	// Lists are remembered for as long as the app runs, so each test starts with none.
+	clearListCache();
 	Object.keys(stored).forEach((key) => delete stored[key]);
 	getFromStorage.mockImplementation((key) => new Promise((resolve) => setTimeout(() => resolve(key in stored ? stored[key] : null), 0)));
 	mockApi.getItems.mockResolvedValue({Items: [{Id: 'm1', Name: 'Alien', Type: 'Movie'}], TotalRecordCount: 1});
@@ -261,7 +264,35 @@ test('a scroll page for a list that has since been reloaded leaves the new list\
 	});
 	await settle();
 
-	expect(mockApi.getItems).toHaveBeenLastCalledWith(expect.objectContaining({StartIndex: 150, SortBy: 'DateCreated,SortName'}));
+	// Movie libraries load whole in the background, so the new list pages on to its end by itself,
+	// one page after another, with the stale page from the old sort taking no place in it.
+	const newPages = mockApi.getItems.mock.calls.map(([params]) => params).filter((params) => params.SortBy === 'DateCreated,SortName');
+	expect(newPages.map((params) => params.StartIndex)).toEqual([0, 150, 300]);
+});
+
+test('a movie library opened again shows its last list straight away, then the fresh one', async () => {
+	const film = (id, name) => ({Id: id, Name: name, Type: 'Movie'});
+	mockApi.getItems.mockResolvedValue({Items: [film('m1', 'Alien'), film('m2', 'Brazil')], TotalRecordCount: 2});
+	const {unmount} = renderLibrary();
+	await settle();
+	expect(mockGrid.dataSize).toBe(2);
+	unmount();
+	mockGrid = {};
+
+	// The server now has a third film, and answers only once let go.
+	let answer;
+	mockApi.getItems.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+	renderLibrary();
+	await settle();
+	// The remembered list is up before the server has answered.
+	expect(mockGrid.dataSize).toBe(2);
+	expect(mockApi.getItems).toHaveBeenCalled();
+
+	await act(async () => answer({Items: [film('m1', 'Alien'), film('m2', 'Brazil'), film('m3', 'Cube')], TotalRecordCount: 3}));
+	// The swap waits for the remote to be still for a moment.
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 800)); });
+	await settle();
+	expect(mockGrid.dataSize).toBe(3);
 });
 
 test('a studio from another server is browsed for its movies and shows', async () => {

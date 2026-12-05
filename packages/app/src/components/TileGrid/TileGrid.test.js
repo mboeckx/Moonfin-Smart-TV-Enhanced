@@ -151,6 +151,22 @@ describe('TileGrid', () => {
 		expect(track().style.transform).not.toBe('translateY(0px)');
 	});
 
+	test('can put a tile on a given row of the screen', () => {
+		let scrollTo;
+		const {grid, track} = setup({
+			cbScrollTo: (fn) => {
+				scrollTo = fn;
+			}
+		});
+		// Tile 42 sits on row 8; asked for the second row of the screen, row 7 comes first.
+		act(() => scrollTo({index: 42, focus: true, screenRow: 1}));
+		expect(grid.getAttribute('data-index')).toBe('42');
+		expect(track().style.transform).toBe('translateY(-2100px)');
+		// Near the top it can't scroll above the first row.
+		act(() => scrollTo({index: 2, screenRow: 1}));
+		expect(track().style.transform).toBe('translateY(0px)');
+	});
+
 	test('focuses the tile under a pointer without scrolling', () => {
 		const {grid, track} = setup();
 		fireEvent.focus(grid);

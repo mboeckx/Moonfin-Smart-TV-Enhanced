@@ -90,13 +90,21 @@ const TileGrid = memo(({className, dataSize, itemSize, renderTile, spotlightId, 
 
 	useEffect(() => {
 		if (!cbScrollTo) return;
-		cbScrollTo(({index = 0, focus}) => {
+		cbScrollTo(({index = 0, focus, screenRow}) => {
 			const state = stateRef.current;
 			const target = Math.max(0, Math.min(index, state.dataSize - 1));
+			const targetRow = Math.floor(target / state.layout.columns);
 			// Set ahead of the render, since taking focus reports the index right away.
 			state.focusIndex = target;
 			setFocusIndex(target);
-			setFirstRow(scrollRowFor(Math.floor(target / state.layout.columns), state.firstRow, state.layout.fullRows));
+			// Patched: screenRow puts the tile on that row of the screen, so a list that changed
+			// under the viewer can keep the focused title where it was.
+			if (screenRow != null) {
+				const lastFirst = Math.max(0, state.totalRows - state.layout.fullRows);
+				setFirstRow(Math.max(0, Math.min(lastFirst, targetRow - screenRow)));
+			} else {
+				setFirstRow(scrollRowFor(targetRow, state.firstRow, state.layout.fullRows));
+			}
 			if (focus) Spotlight.focus(spotlightId);
 		});
 	}, [cbScrollTo, spotlightId]);

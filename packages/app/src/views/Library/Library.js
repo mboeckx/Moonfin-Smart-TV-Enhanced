@@ -37,6 +37,8 @@ import {PanelContainer} from '../../utils/spotlightContainers';
 import {KEYS} from '../../utils/keys';
 import useSortSettingsPanels from '../../hooks/useSortSettingsPanels';
 import {useUserDataList} from '../../hooks/useUserDataSync';
+import {getCachedList, listSignature, nextFocusIndex, putCachedList, sameList} from '../../services/libraryListCache';
+import {noteLibraryFilterKey} from '../../services/libraryFilterReset';
 import useItemMenuHold, {cardIndexOf} from '../../hooks/useItemMenuHold';
 import {FOCUS_SCALE, POSTER_HEIGHTS, POSTER_SIZE_OPTIONS, createGridKeyDown, createRowsLeftKeyDown, createToolbarKeyDown, focusOverhang, horizontalCellPad, libraryPosterSize, stopPropagation} from '../../utils/gridChrome';
 import {ARROW_DOWN_ICON, ARROW_UP_ICON, CLEAR_FILTERS_ICON, EXPAND_LESS_ICON, EXPAND_MORE_ICON, GROUP_ICON, HOME_ICON, Icon, Letters, LibraryDock, LibraryTitle, ModernBar, ModernLetters, SEARCH_ICON, SETTINGS_ICON, SHOW_ICON, SHUFFLE_ICON, SORT_ICON} from './LibraryHeaders';
@@ -85,6 +87,14 @@ const DIRECTORY_TYPES = 'Folder,CollectionFolder,UserView,PhotoAlbum';
 
 // A merged library orders the servers' pages by the dates the sort reads and searches the original titles.
 const MERGED_FIELDS = ',DateCreated,DateLastMediaAdded,PremiereDate,OriginalTitle';
+
+// Patched: one image of each kind the grid, the grouped rows and the details header read.
+// Without this every item also carries every extra backdrop, art and disc image along with
+// a placeholder hash for each, which the TV parses and never shows.
+const LIST_IMAGE_PARAMS = {ImageTypeLimit: 1, EnableImageTypes: 'Primary,Backdrop,Thumb,Logo,Banner'};
+const LIST_FIELDS = 'SortName,ProductionYear,ImageTags,OfficialRating,CommunityRating,CriticRating,RunTimeTicks,ProviderIds,UserData,Genres,Studios';
+// Patched: how long the remote has to be still before a fresh list may replace the one on screen.
+const SWAP_QUIET_MS = 700;
 
 // The inset the stylesheet keeps either side of the grid, both sides added up.
 const GRID_INSET = 174;
@@ -284,7 +294,7 @@ const GridList = memo(VirtualGridList);
 // [settingsPreview] draws the library in the settings preview with its first card held as the
 // focused one. It stays out of Spotlight and leaves focus and the places Back returns to alone.
 const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto, onHome, onPlay, onSearch, backHandlerRef, settingsPreview = false}) => {
-	const {api, serverUrl, serverType} = useAuth();
+	const {api, serverUrl, serverType, user} = useAuth();
 	const {settings, updateSetting} = useSettings();
 	const libraryServerType = library?._serverType || serverType;
 	// A merged library reads every server's libraries of its type as one.
@@ -440,6 +450,12 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 
 	const isMovieLibrary = library?.CollectionType?.toLowerCase() === 'movies';
 	const canGroup = (isMovieLibrary || isSeriesLibrary) && !isFolderView;
+	// Patched: movie and show libraries load whole, in the background, so the grid never waits
+	// on the next page while scrolling and a picked letter or search sees every title. That is
+	// also what lets the last list be shown straight away on the next visit.
+	// A merged library pages through several servers at once and keeps its own paging state, and
+	// the settings preview only draws a sample, so both load as they always did.
+	const prefetchAll = (isMovieLibrary || isSeriesLibrary) && !isFolderView && !isFilterMode && !isMerged && !settingsPreview;
 	// A stored value the options no longer carry falls back to the plain grid
 	const groupBy = LIBRARY_GROUP_OPTIONS.indexOf(storedGroupBy) !== -1 ? storedGroupBy : 'none';
 	const playlistGroupingOn = settings.playlistsGroupByType !== false;
@@ -683,17 +699,19 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 		return result;
 	}, [ensureMergedSources, readPreferredCopies, readTitleIndex, library]);
 
-	const loadItems = useCallback(async (startIndex = 0, append = false) => {
-		if (!library && !genreFilter && !studioFilter) return;
+	// Patched: background mode builds the very same request but hands the page back instead of
+	// putting it on screen, for the refresh behind a remembered list.
+	const loadItems = useCallback(async (startIndex = 0, append = false, background = false) => {
+		if (!library && !genreFilter && !studioFilter) return null;
 
-		if (append && loadingMoreRef.current) return;
+		if (!background && append && loadingMoreRef.current) return null;
 
-		if (!append) {
+		if (!background && !append) {
 			fetchGenerationRef.current++;
 		}
 		const generation = fetchGenerationRef.current;
 
-		if (append) {
+		if (!background && append) {
 			loadingMoreRef.current = true;
 		}
 
@@ -817,7 +835,7 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 				if (currentFolderCollectionType === 'movies' || currentFolderCollectionType === 'tvshows') {
 					newItems = newItems.filter(i => i.Type !== 'BoxSet');
 				}
-				if (generation !== fetchGenerationRef.current) return;
+				if (generation !== fetchGenerationRef.current) return null;
 				if (firstPage) {
 					const folders = directories?.Items || [];
 					directoryCountRef.current = folders.length;
@@ -833,8 +851,11 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 					SortBy: sortField(sortKey),
 					SortOrder: effectiveOrder,
 					Recursive: true,
-					EnableTotalRecordCount: true,
-					Fields: 'SortName,ProductionYear,ImageTags,OfficialRating,CommunityRating,CriticRating,RunTimeTicks,ProviderIds,UserData,Genres,Studios'
+					// Patched: the count only matters on the first page, and asking for it costs the
+					// server a second query on every page.
+					EnableTotalRecordCount: !append || isMerged,
+					Fields: LIST_FIELDS,
+					...LIST_IMAGE_PARAMS
 				};
 
 				if (isPlaylistLibrary) params.Fields += ',ChildCount,RecursiveItemCount';
@@ -926,14 +947,20 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 					newItems = newItems.filter(item => !excludedList.includes(item.Type));
 				}
 
-				if (generation !== fetchGenerationRef.current) return;
+				if (background) return {items: newItems, fetched: result.Items?.length || 0, total: result.TotalRecordCount || 0};
+
+				if (generation !== fetchGenerationRef.current) return null;
 				apiFetchIndexRef.current = append ? apiFetchIndexRef.current + (result.Items?.length || 0) : (result.Items?.length || 0);
 				showPage(newItems);
-				setTotalCount(result.TotalRecordCount || 0);
+				if (!append || result.TotalRecordCount) setTotalCount(result.TotalRecordCount || 0);
 			}
-		} catch (err) { console.error('[Library] loadItems error:', err); } finally {
-			// A page for a list that has since been reloaded leaves the new list's state alone.
-			if (generation === fetchGenerationRef.current) {
+		} catch (err) {
+			if (background) throw err;
+			console.error('[Library] loadItems error:', err);
+		} finally {
+			// A page for a list that has since been reloaded leaves the new list's state alone,
+			// and a background refresh never touches what is on screen.
+			if (!background && generation === fetchGenerationRef.current) {
 				setIsLoading(false);
 				loadingMoreRef.current = false;
 				// A merged page that only held copies of titles already shown, or ones waiting for their own server's
@@ -947,18 +974,138 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 				}
 			}
 		}
+		return null;
 	}, [fetchMergedPage, isMerged, isPlaylistLibrary, effectiveApi, library, genreFilter, studioFilter, appliedLetter, sortKey, sortAscending, effectiveOrder, favoritesOnly, filters, openedGenre, parentId, isFolderView, currentFolderId, currentFolderCollectionType, isMusicLibrary, musicContentType, bookGridView, getItemTypeForLibrary, getExcludeItemTypes, settings.groupItemsIntoCollections, isGenreMode, isStudioMode]);
 
 	loadItemsRef.current = loadItems;
 
 	// Grouping covers the whole library, so the rest of it loads in the
 	// background the way scrolling to the end would have.
+	// Patched: movie and show libraries always do, see prefetchAll.
 	useEffect(() => {
-		if (!groupedActive || isLoading || loadingMoreRef.current) return;
+		if (!(groupedActive || prefetchAll) || isLoading || loadingMoreRef.current) return;
 		if (apiFetchIndexRef.current < totalCount) {
 			loadItemsRef.current?.(apiFetchIndexRef.current, true);
 		}
-	}, [groupedActive, isLoading, totalCount, allItems.length]);
+	}, [groupedActive, prefetchAll, isLoading, totalCount, allItems.length]);
+
+	// Patched: what identifies this list for the remembered-list cache. Only whole-loading
+	// libraries take part, since a part-loaded list can't stand in for the real one.
+	const listCacheSignature = useMemo(() => (prefetchAll ? listSignature([
+		effectiveServerUrl, user?.Id || '', libraryId, parentId || '', sortKey, effectiveOrder, filters,
+		openedGenre || '', Boolean(settings.groupItemsIntoCollections), appliedLetter || ''
+	]) : null), [prefetchAll, effectiveServerUrl, user?.Id, libraryId, parentId, sortKey, effectiveOrder, filters,
+		openedGenre, settings.groupItemsIntoCollections, appliedLetter]);
+	const listSignatureRef = useRef(listCacheSignature);
+	listSignatureRef.current = listCacheSignature;
+	const focusedItemRef = useRef(focusedItem);
+	focusedItemRef.current = focusedItem;
+	const gridDirectionRef = useRef(gridDirection);
+	gridDirectionRef.current = gridDirection;
+	const revalidateGenRef = useRef(0);
+	const pendingSwapRef = useRef(null);
+	const listShownAtRef = useRef(Date.now());
+	const lastKeyAtRef = useRef(0);
+
+	useEffect(() => {
+		const noteKey = () => { lastKeyAtRef.current = Date.now(); };
+		window.addEventListener('keydown', noteKey, true);
+		return () => {
+			window.removeEventListener('keydown', noteKey, true);
+			// A counter, not a node: bumping it on the way out stops any refresh still running.
+			revalidateGenRef.current++; // eslint-disable-line react-hooks/exhaustive-deps
+		};
+	}, []);
+
+	// A list that finished loading is remembered for next time.
+	useEffect(() => {
+		if (!listCacheSignature || isLoading) return;
+		if (totalCount > 0 && apiFetchIndexRef.current >= totalCount) {
+			putCachedList(listCacheSignature, {items: allItems, totalCount, blockedCount});
+		}
+	}, [listCacheSignature, isLoading, totalCount, allItems, blockedCount]);
+
+	// Patched: the fresh copy replaces the remembered list only when something a card shows or a
+	// filter reads differs, and only once the remote has been still for a moment, so it never
+	// lands in the middle of a key press. Focus stays on the same title, or the nearest one
+	// that is still there, on the same row of the screen.
+	const applyFreshList = useCallback((signature, generation, fresh, total, fetched) => {
+		const apply = () => {
+			if (generation !== revalidateGenRef.current || signature !== listSignatureRef.current) return;
+			const quietFor = Date.now() - lastKeyAtRef.current;
+			if (quietFor < SWAP_QUIET_MS) {
+				setTimeout(apply, SWAP_QUIET_MS - quietFor);
+				return;
+			}
+			const visible = withoutBlockedItems(fresh);
+			const blocked = fresh.length - visible.length;
+			apiFetchIndexRef.current = fetched;
+			setTotalCount(total);
+			setBlockedCount(blocked);
+			if (sameList(allItemsRef.current, visible)) return;
+
+			// The vertical grid is one focusable element that carries the focused index itself;
+			// the horizontal list focuses the card.
+			const gridNode = document.querySelector('[data-spotlight-id="library-grid"]');
+			const active = document.activeElement;
+			const inGrid = Boolean(gridNode && active && gridNode.contains(active));
+			// Both are null when the grid isn't up, which must not read as the grid holding focus.
+			const holder = inGrid ? (active === gridNode ? gridNode : active.closest('[data-index]')) : null;
+			const onTileGrid = Boolean(holder) && holder === gridNode;
+			const oldItems = itemsRef.current;
+			const oldIndex = holder ? parseInt(holder.dataset.index, 10) : -1;
+			const focusedId = holder ? oldItems[oldIndex]?.Id : focusedItemRef.current?.Id;
+			const tile = onTileGrid ? gridNode.querySelector(`[data-index="${oldIndex}"]`) : holder;
+			const rect = tile ? tile.getBoundingClientRect() : null;
+			let screenRow = null;
+			if (onTileGrid && rect && rect.height > 0) {
+				screenRow = Math.max(0, Math.round((rect.top - gridNode.getBoundingClientRect().top) / rect.height));
+			}
+			pendingSwapRef.current = {
+				oldIds: oldItems.map((entry) => entry.Id),
+				focusedId,
+				oldIndex: oldIndex >= 0 ? oldIndex : Math.max(0, oldItems.findIndex((entry) => entry.Id === focusedId)),
+				oldEdge: rect ? (gridDirectionRef.current === 'horizontal' ? rect.left : rect.top) : null,
+				screenRow,
+				tileGrid: onTileGrid,
+				focusInGrid: Boolean(holder),
+				focusInLibrary: Boolean(active && active !== document.body),
+				untouched: lastKeyAtRef.current < listShownAtRef.current
+			};
+			setAllItems(visible);
+		};
+		apply();
+	}, []);
+
+	const revalidateList = useCallback(async (signature) => {
+		const generation = ++revalidateGenRef.current;
+		const collected = [];
+		let fetched = 0;
+		let total = Infinity;
+		try {
+			while (fetched < total) {
+				const page = await loadItemsRef.current(fetched, fetched > 0, true);
+				if (generation !== revalidateGenRef.current || !page) return;
+				if (fetched === 0) total = page.total;
+				collected.push(...page.items);
+				if (page.fetched === 0) break;
+				fetched += page.fetched;
+			}
+		} catch (err) {
+			// The remembered list stays up; the next visit tries again.
+			console.warn('[Library] background refresh failed:', err);
+			return;
+		}
+		const seen = new Set();
+		const fresh = collected.filter((entry) => {
+			if (seen.has(entry.Id)) return false;
+			seen.add(entry.Id);
+			return true;
+		});
+		applyFreshList(signature, generation, fresh, total === Infinity ? fresh.length : total, fetched);
+	}, [applyFreshList]);
+	const revalidateListRef = useRef(revalidateList);
+	revalidateListRef.current = revalidateList;
 
 	// The summary cant tell music from audiobooks or music videos from movies, so
 	// those playlists are read once and remembered. A small batch at a time keeps
@@ -1031,6 +1178,27 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 			return;
 		}
 		if (library || genreFilter || studioFilter) {
+			// Any refresh still running belongs to the query being left.
+			revalidateGenRef.current++;
+			pendingSwapRef.current = null;
+			// Patched: a list this query produced before goes up straight away, and a fresh copy
+			// loads behind it.
+			const signature = storageReady ? listSignatureRef.current : null;
+			const cached = signature ? getCachedList(signature) : null;
+			if (cached) {
+				fetchGenerationRef.current++;
+				const visible = withoutBlockedItems(cached.items);
+				setAllItems(visible);
+				setTotalCount(cached.totalCount);
+				setBlockedCount((cached.blockedCount || 0) + cached.items.length - visible.length);
+				loadingMoreRef.current = false;
+				apiFetchIndexRef.current = cached.totalCount;
+				initialFocusDoneRef.current = false;
+				listShownAtRef.current = Date.now();
+				setIsLoading(false);
+				revalidateListRef.current(signature);
+				return;
+			}
 			setIsLoading(true);
 			setAllItems([]);
 			setTotalCount(0);
@@ -1038,6 +1206,7 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 			loadingMoreRef.current = false;
 			apiFetchIndexRef.current = 0;
 			initialFocusDoneRef.current = false;
+			listShownAtRef.current = Date.now();
 			if (storageReady) loadItemsRef.current(0, false);
 		}
 	}, [library, sortKey, effectiveOrder, favoritesOnly, filters, appliedLetter, openedGenre, parentId, musicContentType, bookGridView, isFolderView, currentFolderId, genreFilter, studioFilter, isBrowseHome, storageReady, settings.groupItemsIntoCollections]);
@@ -1196,7 +1365,7 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 				});
 				if (apiFetchIndexRef.current < totalCount) countPhotos();
 			} else {
-				returnTo = {libraryId, itemId: item.Id, index, folderStack, letter: letterFilter};
+				returnTo = {libraryId, itemId: item.Id, index, folderStack, letter: letterFilter, search: searchQuery};
 				bookGridReturn = bookGridView ? {libraryId, view: bookGridView, genre: openedGenre, search: searchQuery} : null;
 				musicScreenReturn = musicScreen ? {libraryId, screen: musicScreen} : null;
 				bookScreenReturn = bookScreen ? {libraryId, screen: bookScreen} : null;
@@ -1414,6 +1583,70 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 	// The preview's containers go without the screen's ids, so Spotlight can't mistake one for the other.
 	const ownId = (id) => (settingsPreview ? undefined : id);
 
+	// Patched: after a fresh list replaced the remembered one, put focus back on the same title
+	// (or its nearest surviving neighbour) and keep that card on the row it was on.
+	useEffect(() => {
+		const pending = pendingSwapRef.current;
+		if (!pending) return undefined;
+		pendingSwapRef.current = null;
+		const newItems = itemsRef.current;
+		const newIds = newItems.map((entry) => entry.Id);
+		let target = pending.focusedId == null && !pending.focusInGrid
+			? -1
+			: nextFocusIndex(pending.oldIds, newIds, pending.focusedId, pending.oldIndex);
+		// Nobody has moved since the list went up, so focus stays on the first card.
+		if (pending.untouched && pending.oldIndex === 0 && newIds.length) target = 0;
+		if (target >= 0) setFocusedItem(newItems[target]);
+		else if (!newIds.length) setFocusedItem(null);
+
+		const gridNode = document.querySelector('[data-spotlight-id="library-grid"]');
+		const cardAt = (index) => (gridNode ? gridNode.querySelector(`[data-index="${index}"]`) : null);
+		const focusCard = (index) => {
+			const el = cardAt(index);
+			if (el && document.activeElement !== el) Spotlight.focus(el);
+		};
+
+		if (!pending.focusInGrid || target < 0) {
+			// A grouped view or an emptied grid can take the focused card away with it.
+			if (pending.focusInLibrary && (!document.activeElement || document.activeElement === document.body)) {
+				Spotlight.focus(showGroupRows ? 'library-group-row-0' : 'library-grid');
+			}
+			return undefined;
+		}
+		// The vertical grid starts over at its top whenever its first title changes, so it is
+		// always put back on the title, on the row of the screen it was on.
+		if (pending.tileGrid) {
+			scrollGridTo({index: target, focus: true, screenRow: pending.screenRow});
+			return undefined;
+		}
+		if (target === pending.oldIndex) {
+			focusCard(target);
+			return undefined;
+		}
+		scrollGridTo({index: target, animate: false, focus: true});
+		const frame = window.requestAnimationFrame(() => {
+			const el = cardAt(target);
+			if (!el || pending.oldEdge == null) return;
+			const horizontal = gridDirectionRef.current === 'horizontal';
+			const rect = el.getBoundingClientRect();
+			const delta = (horizontal ? rect.left : rect.top) - pending.oldEdge;
+			let scroller = el.parentElement;
+			while (scroller && scroller !== document.body) {
+				const style = window.getComputedStyle(scroller);
+				const overflow = horizontal ? style.overflowX : style.overflowY;
+				const room = horizontal ? scroller.scrollWidth > scroller.clientWidth : scroller.scrollHeight > scroller.clientHeight;
+				if (/(auto|scroll)/.test(overflow) && room) break;
+				scroller = scroller.parentElement;
+			}
+			if (scroller && scroller !== document.body && Math.abs(delta) > 1) {
+				if (horizontal) scroller.scrollLeft += delta;
+				else scroller.scrollTop += delta;
+			}
+			focusCard(target);
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [allItems]); // eslint-disable-line react-hooks/exhaustive-deps
+
 	const handleOpenSort = useCallback(() => {
 		openerRef.current = 'library-sort-btn';
 		setPanelKind(PANEL_SORT);
@@ -1489,7 +1722,8 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 	const updateFilters = useCallback((change) => {
 		if (Object.keys(change).every((key) => filtersRef.current[key] === change[key])) return;
 		setStoredFilters({...filtersRef.current, ...change});
-	}, [setStoredFilters]);
+		noteLibraryFilterKey(`library_filters_${filterScope}`);
+	}, [setStoredFilters, filterScope]);
 
 	const handleToggleFavorites = useCallback(() => {
 		updateFilters({favoritesOnly: !filtersRef.current.favoritesOnly});
@@ -1698,7 +1932,16 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 		}
 		// A merged library shows each item from its own server.
 		const itemServerUrl = item._serverUrl || effectiveServerUrl;
-		const imageUrl = imageId ? getImageUrl(itemServerUrl, imageId, imgApiType, isBanner ? {maxWidth: bannerWidth, quality: 70} : {maxHeight: 300, quality: 70}) : null;
+		// Patched: the image tag makes the server mark the picture cacheable for a year. The tag
+		// changes whenever the picture does, so a replaced poster still shows up.
+		let imageTag;
+		if (imgApiType === 'Backdrop') imageTag = item.BackdropImageTags?.[0];
+		else if (imgApiType !== 'Primary') imageTag = item.ImageTags?.[imgApiType];
+		else if (imageId === item.Id) imageTag = item.ImageTags?.Primary;
+		else imageTag = item.SeriesPrimaryImageTag || item.AlbumPrimaryImageTag;
+		const imageOptions = isBanner ? {maxWidth: bannerWidth, quality: 70} : {maxHeight: 300, quality: 70};
+		if (imageTag) imageOptions.tag = imageTag;
+		const imageUrl = imageId ? getImageUrl(itemServerUrl, imageId, imgApiType, imageOptions) : null;
 
 		return (
 			<div className={css.itemCardInner}>
