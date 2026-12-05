@@ -257,15 +257,12 @@ const cardSubtitle = (item, isFolder, detailed) => {
 const handleToolbarKeyDown = createToolbarKeyDown('library-grid');
 const handleToolbarKeyDownGrouped = createToolbarKeyDown('library-group-row-0');
 const handleToolbarKeyDownTabs = createToolbarKeyDown(GROUP_TAB_ID);
-// Up out of the grid goes to the first letter, or to the toolbar when the
-// alphabet bar is switched off and that letter is not there to land on.
-const handleGridKeyDown = createGridKeyDown(css.grid, 'library-letter-hash');
+// Up out of the grid goes to the letters (see focusLetters in Library), or to the toolbar when
+// the alphabet bar is switched off and there are no letters to land on.
 const handleGridKeyDownNoLetters = createGridKeyDown(css.grid, 'library-toolbar');
 // Each style's controls sit in a container of their own. A shared id would break on a
 // style change, since the outgoing container lets go of the id after the new one took it.
 const HEADER_IDS = {classic: 'library-toolbar', modern: 'library-bar', docked: 'library-dock'};
-// The Modern bar drops onto the letter row under it when that is showing.
-const handleBarKeyDownLetters = createToolbarKeyDown('library-letter-hash');
 const handleGridKeyDownNoLettersModern = createGridKeyDown(css.grid, HEADER_IDS.modern);
 // Docked has nothing above the grid, so Up from its top row and Left from its first
 // column both go to the panel.
@@ -469,6 +466,18 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 	const showLetters = showAlphabet && !groupedActive && alphabetApplies({sortKey, music: isMusicLibrary, songs: isSongs});
 	// A letter only narrows the grid while the letters are there to see, or to take it off again.
 	const appliedLetter = showLetters ? letterFilter : null;
+	// Going back up to the letters lands on the one picked, so a picked letter can be changed or
+	// taken off from where it is, and on the first letter when none is.
+	const appliedLetterRef = useRef(appliedLetter);
+	appliedLetterRef.current = appliedLetter;
+	const focusLetters = useCallback(() => {
+		const letter = appliedLetterRef.current;
+		const button = letter ? document.querySelector(`[data-letter="${letter}"]`) : null;
+		if (!button || !Spotlight.focus(button)) Spotlight.focus('library-letter-hash');
+	}, []);
+	const handleGridKeyDown = useMemo(() => createGridKeyDown(css.grid, focusLetters), [focusLetters]);
+	// The Modern bar drops onto the letter row under it when that is showing.
+	const handleBarKeyDownLetters = useMemo(() => createToolbarKeyDown(focusLetters), [focusLetters]);
 
 	// The watched state can move while the grid is up, so it draws from the items
 	// with what's known now laid over them.
@@ -1301,7 +1310,7 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 			return true;
 		}
 		if (showLetters && active?.closest?.('[data-spotlight-id="library-grid-area"]')) {
-			Spotlight.focus('library-letter-hash');
+			focusLetters();
 			return true;
 		}
 		if (musicGridView) {
@@ -1332,7 +1341,7 @@ const Library = ({library, genreFilter, studioFilter, onSelectItem, onViewPhoto,
 			return false;
 		}
 		return quickReturn();
-	}, [showGroupDialog, showLetters, musicGridView, bookGridView, isFolderView, folderStack, quickReturn, showGroupRows, scrollToGroupRow]);
+	}, [showGroupDialog, showLetters, focusLetters, musicGridView, bookGridView, isFolderView, folderStack, quickReturn, showGroupRows, scrollToGroupRow]);
 
 	// Where focus lands as the panel opens. Show opens it on the played status it names.
 	const [sortFocusId, setSortFocusId] = useState(SORT_FOCUS_ID);

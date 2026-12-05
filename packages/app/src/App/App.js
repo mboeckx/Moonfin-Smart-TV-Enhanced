@@ -482,7 +482,9 @@ const AppContent = (props) => {
 		!photoViewerItem &&
 		!reading
 	);
-	const {isInactive: showScreensaver, dismiss: dismissScreensaver, wake: wakeScreensaver} = useInactivityTimer(screensaverTimeout, screensaverEnabled);
+	// The screensaver's own OK gets the press before it wakes.
+	const screensaverKeyRef = useRef(null);
+	const {isInactive: showScreensaver, dismiss: dismissScreensaver, wake: wakeScreensaver} = useInactivityTimer(screensaverTimeout, screensaverEnabled, screensaverKeyRef);
 	// A paused player holds the screen on too, so it counts as idle. Games and slideshows go on without key presses.
 	// Xbox and Vega have no TV sleep timer to hand the screen to.
 	useSleepAfterIdle(
@@ -1392,6 +1394,16 @@ const AppContent = (props) => {
 	}, [handleSelectItem]);
 
 	const handleAutoPlayed = useCallback(() => setDetailsAutoPlay(false), []);
+
+	// OK on the screensaver does what the setting says with the title on screen. Play goes through
+	// its details page, so a series picks its next episode and a started film resumes; back from
+	// the player then lands on that page. Wake only clears the screensaver.
+	const handleScreensaverEnter = useCallback((item) => {
+		dismissScreensaver();
+		const action = settings.screensaverEnterAction || 'play';
+		if (action === 'details') handleSelectItem(item);
+		else if (action === 'play') handlePlayFromMenu(item);
+	}, [dismissScreensaver, handlePlayFromMenu, handleSelectItem, settings.screensaverEnterAction]);
 
 	useEffect(() => {
 		const onDeepLink = (e) => setDeepLink(e.detail || null);
@@ -2914,6 +2926,8 @@ const AppContent = (props) => {
 				maxRating={settings.screensaverAgeFilter ? settings.screensaverMaxRating : null}
 				includeArchive={settings.screensaverIncludeArchive === true}
 				onDismiss={dismissScreensaver}
+				onPlayItem={panelIndex === PANELS.PLAYER ? undefined : handleScreensaverEnter}
+				keyHandlerRef={screensaverKeyRef}
 				serverUrl={serverUrl}
 			/>
 			{/* Home only, and unmounted under the screensaver and the full screen overlays so it
