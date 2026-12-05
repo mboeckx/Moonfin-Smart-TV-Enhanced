@@ -290,6 +290,8 @@ export const defaultSettings = {
 	screensaverExcludedGenres: [],
 	// Only offered to people the Archive plugin lets see the archive.
 	screensaverIncludeArchive: false,
+	// What OK on the screensaver does with the title it shows: 'play', 'details' or 'wake'.
+	screensaverEnterAction: 'play',
 	loadingAnimationImage: 'moonfinLogo',
 	loadingAnimationSize: 'medium',
 	loadingAnimationPosition: 'middle',

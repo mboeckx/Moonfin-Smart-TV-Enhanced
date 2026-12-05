@@ -2,6 +2,7 @@ import {useState, useEffect, useRef, useCallback} from 'react';
 import {getImageUrl, getBackdropId, getLogoUrl} from '../../utils/helpers';
 import {autocropLogoUrl} from '../../utils/logoAutocrop';
 import {formatClockTime, shiftedNow} from '../../utils/clock';
+import {KEYS} from '../../utils/keys';
 import * as jellyfinApi from '../../services/jellyfinApi';
 import {isShelfLibrary, readArchiveInfo, screensaverHiddenShelves, withoutShelfLibraries} from '../../services/archiveApi';
 import ScreensaverGradient, {isGradientBackdrop} from './ScreensaverGradient';
@@ -128,6 +129,8 @@ const Screensaver = ({
 	maxRating = null,
 	includeArchive = false,
 	onDismiss,
+	onPlayItem,
+	keyHandlerRef,
 	serverUrl
 }) => {
 	const showLibrary = backdrop === 'library';
@@ -295,6 +298,45 @@ const Screensaver = ({
 			margin: BOUNCE_MARGIN
 		});
 	}, [visible, bounces, box, scale, speedMultiplier, rendered]);
+
+	// OK on a showing backdrop acts on that title (see onPlayItem). The press is held back from
+	// the screen underneath, its keyup included, so it doesn't also click whatever had focus there.
+	const shownItemRef = useRef(null);
+	shownItemRef.current = currentItem && backdropVisible ? currentItem : null;
+	const onPlayItemRef = useRef(onPlayItem);
+	onPlayItemRef.current = onPlayItem;
+	const onDismissRef = useRef(onDismiss);
+	onDismissRef.current = onDismiss;
+	const visibleRef = useRef(visible);
+	visibleRef.current = visible;
+	const swallowEnterUpRef = useRef(false);
+
+	// The app's inactivity listener hands the presses made while the screensaver is up to this
+	// first (keyHandlerRef); one it returns true for goes no further.
+	useEffect(() => {
+		if (!keyHandlerRef) return undefined;
+		const isEnter = (e) => (e.keyCode || e.which) === KEYS.ENTER;
+		const handler = (e) => {
+			if (!visibleRef.current || !onPlayItemRef.current || !isEnter(e)) return false;
+			swallowEnterUpRef.current = true;
+			const item = shownItemRef.current;
+			if (item) onPlayItemRef.current(item);
+			else if (onDismissRef.current) onDismissRef.current();
+			return true;
+		};
+		keyHandlerRef.current = handler;
+		const handleKeyUp = (e) => {
+			if (!swallowEnterUpRef.current || !isEnter(e)) return;
+			swallowEnterUpRef.current = false;
+			e.preventDefault();
+			e.stopPropagation();
+		};
+		window.addEventListener('keyup', handleKeyUp, true);
+		return () => {
+			if (keyHandlerRef.current === handler) keyHandlerRef.current = null;
+			window.removeEventListener('keyup', handleKeyUp, true);
+		};
+	}, [keyHandlerRef]);
 
 	const handleInteraction = useCallback((e) => {
 		e.preventDefault();

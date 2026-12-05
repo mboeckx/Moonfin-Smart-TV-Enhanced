@@ -113,18 +113,22 @@ export const pageGrid = ({from, direction, count, columns, stride, cardTop, card
 // Down out of the toolbar drops into the grid. A screen with something focusable
 // above the toolbar passes it too, since the row it sits on is too wide for the
 // five-way to find it on its own.
+// A target is a spotlight id, or a function that moves the focus itself, for a target that
+// depends on what is on screen, such as the letter picked.
+const focusTarget = (target) => (typeof target === 'function' ? target() : Spotlight.focus(target));
+
 export const createToolbarKeyDown = (gridSpotlightId, aboveSpotlightId) => (e) => {
 	if (e.keyCode === KEYS.UP && aboveSpotlightId) {
 		e.preventDefault();
 		e.stopPropagation();
-		Spotlight.focus(aboveSpotlightId);
+		focusTarget(aboveSpotlightId);
 		return;
 	}
 	if (e.keyCode !== KEYS.DOWN) return;
 
 	e.preventDefault();
 	e.stopPropagation();
-	Spotlight.focus(gridSpotlightId);
+	focusTarget(gridSpotlightId);
 };
 
 // Up out of the grid goes back to the toolbar, but only from the top of the list. Further
@@ -145,7 +149,7 @@ export const createGridKeyDown = (gridClassName, aboveSpotlightId, leftSpotlight
 
 	e.preventDefault();
 	e.stopPropagation();
-	Spotlight.focus(aboveSpotlightId);
+	focusTarget(aboveSpotlightId);
 };
 
 // Right out of a panel beside the grid goes back to the grid. The letters keep the five-way,

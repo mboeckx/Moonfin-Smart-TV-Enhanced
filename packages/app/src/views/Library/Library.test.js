@@ -144,6 +144,35 @@ test('a letter narrows the list to titles starting with it, and picking it again
 	}
 });
 
+test('up out of the grid lands on the letter picked, or on the first letter when none is', async () => {
+	const saved = mockSettings.settings;
+	const grid = document.createElement('div');
+	try {
+		mockSettings.settings = {...saved, showAlphabeticalFilters: true};
+		renderLibrary();
+		await settle();
+		// The grid is mocked away, so its top-of-list check gets a stand-in at the top.
+		grid.className = mockGrid.className;
+		document.body.appendChild(grid);
+		const up = () => mockGrid.onKeyDown({keyCode: 38, preventDefault: jest.fn(), stopPropagation: jest.fn()});
+
+		Spotlight.focus.mockClear();
+		up();
+		expect(Spotlight.focus).toHaveBeenLastCalledWith('library-letter-hash');
+
+		fireEvent.click(document.querySelector('[data-letter="M"]'));
+		await settle();
+		Spotlight.focus.mockClear();
+		Spotlight.focus.mockReturnValue(true);
+		up();
+		expect(Spotlight.focus).toHaveBeenLastCalledWith(document.querySelector('[data-letter="M"]'));
+
+	} finally {
+		grid.remove();
+		mockSettings.settings = saved;
+	}
+});
+
 test('the count reads in lowercase and the Classic toolbar carries Group By for movies', async () => {
 	renderLibrary();
 	await settle();
