@@ -19,7 +19,7 @@ import * as userDataSync from '../../services/userDataSync.js'
 import { withoutBlockedItems } from '../../services/parentalControls.js'
 import { startServerShuffle } from '../../services/serverShuffle.js'
 import { PLACE, canSeePlace, moveTitle, readArchiveInfo, readArchiveStatus } from '../../services/archiveApi.js'
-import { isOnWatchlist, toggleWatchlist, watchlistMessage } from '../../services/watchlistPlaylist.js'
+import { isOnWatchlist, toggleWatchlist, watchlistMessage, watchlistTarget } from '../../services/watchlistPlaylist.js'
 import { forgetCachedListItem } from '../../services/libraryListCache.js'
 import { buildDisplayRatings, fetchEpisodeRatings, fetchRatings, getContentType, getTmdbId, isMdblistEnabled, isRatingSourceEnabled } from '../../services/mdblistApi.js'
 import { searchesForTrailer } from '../../services/youtubeTrailer.js'
@@ -88,6 +88,7 @@ import { detailEndsAt, detailRuntimeTicks } from './detailRuntime.js'
 import { actionRow } from './modern/actions.js'
 import { layoutTab, tabsFor } from './modern/tabs.js'
 import { detailTokens } from './modern/tokens.js'
+import { autoView, rememberPlaylistPrefs, rememberPlaylistSort, savedPlaylistSort } from '../../utils/playlistSortMemory.js'
 import { PLAYED_ALL, PLAYLIST_SORT_ORDER, PLAYLIST_SORT_RANDOM, SORT_DIR_ASC, sortAndFilterPlaylistTracks, sortLabel } from '../../utils/playlistSortFilter.js'
 import { scrollFor } from './modern/scroll.js'
 import { drawsMinimalist } from './minimalist/minimalistRules.js'
@@ -235,7 +236,9 @@ export default function Details(props) {
     m.activeTab = null
     m.settled = false
     m.focusedCell = null
-    m.pl = { sortBy: PLAYLIST_SORT_ORDER, sortDirection: SORT_DIR_ASC, playedFilter: PLAYED_ALL, favoriteOnly: false, mediaTypeFilter: null, seed: 42 }
+    // A playlist opens in the sort and view it was last shown in (fork).
+    const sorted = savedPlaylistSort(props.id)
+    m.pl = { ...sorted, playedFilter: PLAYED_ALL, favoriteOnly: false, mediaTypeFilter: null, seed: sorted.sortBy === PLAYLIST_SORT_RANDOM ? Date.now() : 42 }
     clearTimeout(settleTimer)
     clearTimeout(seerrPoll)
     batch(() => {
@@ -626,6 +629,8 @@ export default function Details(props) {
             modified: sortActive || filterCount > 0,
             empty: !L.playlistItems.length ? $L('This playlist is empty') : !playlistTracks.length ? $L('No tracks match the active filters') : '',
             emptyFiltered: L.playlistItems.length > 0 && !playlistTracks.length,
+            // Posters or the list (fork): what the viewer picked for this playlist, or what suits it.
+            view: L.playlistItems.length ? pl.view || autoView(L.playlistItems) : '',
           }
         : null
     const runtimeTicks = detailRuntimeTicks(it, ms, L.episodes)
@@ -1046,6 +1051,7 @@ export default function Details(props) {
       if (t === 'BoxSet') return playFromList(untrack(tc).cells.filter((c) => c.kind === 'track').map((c) => c.item), it)
       return playFromList(t === 'Playlist' ? m.shownTracks : m.lists.albumTracks, it)
     }
+    if (t === 'Playlist' && cell.kind === 'card' && it) return open(it.Type === 'Episode' && it.SeriesId ? watchlistTarget(it) : it)
     if (it && it._seerr && it._seerrRaw) return onSeerrCardSelect(it)
     if (cell.kind === 'episode' && t === 'Episode' && it.Id === m.item.Id) return playOwn(shouldResumeTarget(it))
     if (it) open(it)
@@ -1241,6 +1247,7 @@ export default function Details(props) {
     const apply = (patch) => {
       Object.assign(pl, patch)
       if (patch.sortBy === PLAYLIST_SORT_RANDOM) pl.seed = Date.now()
+      if (patch.sortBy && m.item) rememberPlaylistSort(m.item.Id, pl.sortBy, pl.sortDirection)
       paint()
     }
     if (id === 'sort') modal('openPlaylistSort', { sortBy: pl.sortBy, sortDirection: pl.sortDirection }, apply)
@@ -1252,9 +1259,15 @@ export default function Details(props) {
       })
       modal('openPlaylistFilter', { playedFilter: pl.playedFilter, favoriteOnly: pl.favoriteOnly, mediaTypeFilter: pl.mediaTypeFilter }, types, apply)
     } else if (id === 'reset') {
-      m.pl = { sortBy: PLAYLIST_SORT_ORDER, sortDirection: SORT_DIR_ASC, playedFilter: PLAYED_ALL, favoriteOnly: false, mediaTypeFilter: null, seed: Date.now() }
+      m.pl = { sortBy: PLAYLIST_SORT_ORDER, sortDirection: SORT_DIR_ASC, view: pl.view, playedFilter: PLAYED_ALL, favoriteOnly: false, mediaTypeFilter: null, seed: Date.now() }
+      if (m.item) rememberPlaylistSort(m.item.Id, PLAYLIST_SORT_ORDER, SORT_DIR_ASC)
       paint()
       if (refs.cells) refs.cells.setCur(0)
+    } else if (id === 'view') {
+      const shown = pl.view || autoView(m.lists.playlistItems)
+      pl.view = shown === 'posters' ? 'list' : 'posters'
+      if (m.item) rememberPlaylistPrefs(m.item.Id, { view: pl.view })
+      paint()
     }
   }
   // A held card or row opens its menu, with what this page lets it do: a collection's titles can
@@ -1271,6 +1284,9 @@ export default function Details(props) {
       const list = m.shownTracks
       const at = list.indexOf(it)
       playlist = { canManage: list.every((x) => x.PlaylistItemId), canRemove: true, first: at <= 0, last: at >= list.length - 1 }
+    } else if (t === 'Playlist' && cell.kind === 'card') {
+      // A poster can leave the playlist, and moves belong to the list view (fork).
+      playlist = { canManage: !!it.PlaylistItemId, canRemove: true, canMove: false }
     }
     modal('openItemMenu', it, { isAdmin, playlist, collection: t === 'BoxSet' && cell.kind === 'card' ? m.item : null })
   }

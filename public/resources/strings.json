@@ -3482,5 +3482,7 @@
     "Removed from {list}: {name}": "Removed from {list}: {name}",
     "{name} is not on {list}": "{name} is not on {list}",
     "Added to {list}: {name}": "Added to {list}: {name}",
-    "Couldn't change {list} for {name}": "Couldn't change {list} for {name}"
+    "Couldn't change {list} for {name}": "Couldn't change {list} for {name}",
+    "Posters": "Posters",
+    "List": "List"
 }

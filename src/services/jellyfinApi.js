@@ -149,7 +149,8 @@ export const buildEmbyAuthHeader = (token) => buildAuthHeader('emby', token);
 // Past roughly this much of a query string, servers and the proxies in front of them start
 // refusing the URL outright, so a long list of ids travels in a body instead.
 const CHANNEL_IDS_URL_LIMIT = 1800;
-const PLAYLIST_ITEM_FIELDS = 'Fields=PrimaryImageAspectRatio,ProductionYear,AlbumArtist,DateCreated,SortName';
+// PremiereDate and CommunityRating feed the playlist's release date and rating sorts (fork).
+const PLAYLIST_ITEM_FIELDS = 'Fields=PrimaryImageAspectRatio,ProductionYear,AlbumArtist,DateCreated,SortName,PremiereDate,CommunityRating';
 // Enough to find which playlists hold an item and remove it again.
 const ENTRY_ID_FIELDS = 'Fields=PlaylistItemId&EnableImages=false&EnableUserData=false';
 const LIVE_TV_CATEGORY_FLAGS = {movies: 'IsMovie', series: 'IsSeries', sports: 'IsSports', news: 'IsNews', kids: 'IsKids'};

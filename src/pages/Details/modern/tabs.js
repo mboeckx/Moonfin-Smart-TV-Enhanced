@@ -297,6 +297,8 @@ export const layoutTab = (id, d) => {
       pill('sort', bar.sortText, bar.sortActive, 0)
       pill('filter', $L('Filter'), bar.filterCount > 0, bar.filterCount)
       if (bar.modified) pill('reset', $L('Reset'), false, 0)
+      // Posters or the list (fork). The pill names the view it switches to.
+      if (bar.view) pill('view', bar.view === 'posters' ? $L('List') : $L('Posters'), false, 0)
       const top = 16 + 37 + 20 + 16
       cells.forEach((c) => {
         c.idx += pills.length
@@ -319,6 +321,11 @@ export const layoutTab = (id, d) => {
           out2.push({ k: 'clear', kind: 'clear', id: 'reset', idx: pills.length, row: 1, x: (900 - w) / 2, y: top + 169, w, h: 41, label, font: fontFor(label, 'bold') })
         }
         put(out2, top + empty.h)
+        break
+      }
+      if (bar.view === 'posters' && d.tracks.length) {
+        const g = grid(d.tracks, 'portrait', top, pills.length, 1)
+        put(pills.concat(g.cells), g.bottom)
         break
       }
       put(pills.concat(cells), cells.length ? cells[cells.length - 1].y + cells[cells.length - 1].h : top)
