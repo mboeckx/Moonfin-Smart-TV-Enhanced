@@ -420,6 +420,8 @@ export default function Library(props) {
     const params = {
       StartIndex: start, Limit: PAGE, SortBy: sortField(f.sortKey), SortOrder: order, Recursive: true,
       EnableTotalRecordCount: true, Fields: FIELDS + (f.isPlaylist ? ',ChildCount,RecursiveItemCount' : ''),
+      // One image of each kind is all the grid and its backdrop read, which keeps a page light (fork).
+      ImageTypeLimit: 1,
     }
     if (my.parentId) params.ParentId = my.parentId
     if (my.genre) params.Genres = my.genre
