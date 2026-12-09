@@ -3484,5 +3484,6 @@
     "Added to {list}: {name}": "Added to {list}: {name}",
     "Couldn't change {list} for {name}": "Couldn't change {list} for {name}",
     "Posters": "Posters",
-    "List": "List"
+    "List": "List",
+    "Filter by letter": "Filter by letter"
 }

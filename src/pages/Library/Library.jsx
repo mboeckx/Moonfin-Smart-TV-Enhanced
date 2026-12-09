@@ -13,6 +13,7 @@ import { colorNum, libraryChrome } from '../../ui/components/library/libraryChro
 import { focusMs, slideMs } from '../../ui/components/library/motion.js'
 import { fitText, fontsReady, textWidth } from '../../ui/components/library/measure.js'
 import { goHome } from '../../ui/components/library/goHome.js'
+import { noteLibraryFilterKey } from '../../services/libraryFilterReset.js'
 import { openNativeInput, usesNativeKeyboard } from '../../ui/components/account/nativeInput.js'
 import { toCard } from '../../ui/models.js'
 import { displayFont, displaySpacing, fontFor, hasDisplayFace, uiFont } from '../../ui/text.js'
@@ -38,7 +39,7 @@ import { getImageUrl, getPrimaryImageId } from '../../utils/helpers.js'
 import { showsVideoBadge, videoBadgeDuration } from '../../utils/videoCardBadge.js'
 import { foldForSearch } from '../../utils/accentFolding.js'
 import { formatInlineTitle } from '../../utils/originalTitle.js'
-import { libraryPosterSize, matchesStartLetter } from '../../utils/gridChrome.js'
+import { libraryPosterSize } from '../../utils/gridChrome.js'
 import { NO_FILTERS, buildFilterParams, hasActiveFilters } from '../../utils/libraryFilters.js'
 import { LIBRARY_GROUP_OPTIONS, groupByLabel, groupLibraryItems } from '../../utils/libraryGroupBy.js'
 import {
@@ -74,6 +75,10 @@ const PREFERRED_WAIT_MS = 1500
 const GRID_INSET = 174
 // The music grid's title for what it shows. Playlists and genres keep the library's name.
 const MUSIC_TITLES = { albums: 'Albums', albumArtists: 'Album Artists', artists: 'Artists', songs: 'Songs' }
+
+// The server side of the letter picker (fork): titles starting with the letter, or for #,
+// everything sorting before A.
+const letterParams = (letter) => (!letter ? {} : letter === '#' ? { NameLessThan: 'A' } : { NameStartsWith: letter })
 
 export default function Library(props) {
   const store = getStore()
@@ -121,6 +126,8 @@ export default function Library(props) {
     blocked: 0,
     dirs: 0,
     query: '',
+    // The picked letter (fork): the list shows only titles starting with it. Picking it again clears it.
+    letter: '',
     categories: {},
     resolving: {},
     playlistTypes: PLAYLIST_CATEGORIES.slice(),
@@ -426,6 +433,7 @@ export default function Library(props) {
     const seriesStatus = SERIES_STATUS_BY_KEY[filters.seriesFilter]
     if (seriesStatus) params.SeriesStatus = seriesStatus
     Object.assign(params, extra)
+    Object.assign(params, letterParams(f.showLetters ? my.letter : ''))
     // Playlists aren't children of the music library, so they're fetched without a parent.
     // Artists, album artists and genres are lists behind their own endpoints.
     if (content && content.key === 'playlists') delete params.ParentId
@@ -892,6 +900,7 @@ export default function Library(props) {
       query: my.query,
       info: f.info,
       letters: f.showLetters,
+      letter: my.letter,
       group: f.canGroup,
       shuffle: f.songs,
       show: !f.music,
@@ -1020,7 +1029,7 @@ export default function Library(props) {
     const f = my.f
     if (my.tabs) return 'tab-' + Math.max(0, my.tabs.findIndex((g) => g.name === my.group))
     if (f.style === 'docked') return '@dock'
-    if (f.showLetters) return 'L-#'
+    if (f.showLetters) return letterId()
     return f.style === 'modern' ? '@bar' : '@toolbar'
   }
   const onChromeEdge = (dir, c) => {
@@ -1115,7 +1124,7 @@ export default function Library(props) {
       my.open = 'played'
       return openPanel('sort', false, `filter-played-${my.filters.playedFilter}`)
     }
-    if (c.kind === 'letter') return jumpTo(c.letter)
+    if (c.kind === 'letter') return pickLetter(c.letter)
     if (c.kind === 'crumb') {
       my.stack = my.stack.slice(0, c.depth)
       return reload(true)
@@ -1129,25 +1138,14 @@ export default function Library(props) {
       }, 100)
     }
   }
-  // A letter jumps to the first item under it, pulling in pages until one turns up or the
-  // library runs out.
-  const jumpTo = async (letter) => {
-    const gen = my.gen
-    const find = () => (my.shownItems || []).findIndex((it) => matchesStartLetter(it, letter))
-    let i = find()
-    while (i < 0 && gen === my.gen && my.fetched < my.total) {
-      const before = my.fetched
-      await loadPage(true)
-      if (my.fetched === before) break
-      i = find()
-    }
-    if (i < 0 || gen !== my.gen) return
-    later(() => {
-      my.zone = 'grid'
-      focusZone()
-      if (grid) grid.focusIndex(i)
-    }, 100)
+  // A letter narrows the list to the titles starting with it, and picking it again shows them all
+  // (fork). The list changes under the letters, so focus stays on them.
+  const pickLetter = (letter) => {
+    my.letter = my.letter === letter ? '' : letter
+    reload(false)
   }
+  // Up, Back and Down onto the letters land on the picked one, or on # when none is.
+  const letterId = () => 'L-' + (my.letter || '#')
 
   const openPanel = (which, refresh, focusId) => {
     const f = my.f
@@ -1207,6 +1205,7 @@ export default function Library(props) {
     if (Object.keys(change).every((k) => cur[k] === change[k])) return
     my.filters = { ...cur, ...change }
     saveToStorage(filtersKey(), my.filters)
+    noteLibraryFilterKey(filtersKey())
     reload(false)
     refreshPanel()
   }
@@ -1410,7 +1409,7 @@ export default function Library(props) {
     if (st.panel) return closePanel() || true
     const f = my.f
     if (!f) return router.back() || true
-    if (my.zone === 'grid' && f.showLetters) return toChrome('L-#') || true
+    if (my.zone === 'grid' && f.showLetters) return toChrome(letterId()) || true
     if (f.isFolderView && my.stack.length) {
       my.stack = my.stack.slice(0, -1)
       reload(true)

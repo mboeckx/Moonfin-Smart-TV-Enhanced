@@ -59,6 +59,7 @@ import { setSiloPlaybackControlHandlers } from './services/siloPlaybackControl.j
 import { offerRemoteSearch } from './pages/Search/remoteSearch.js'
 import { startPointer } from './app/pointer.js'
 import PointerRing from './ui/components/PointerRing.jsx'
+import { resetLibraryFilters } from './services/libraryFilterReset.js'
 
 if (import.meta.env.VITE_LAB) import('./ui/components/shell/lab/Lab.jsx')
 
@@ -393,6 +394,8 @@ const Shell = (props) => {
       // A party that starts playing leaves its dialog for the player.
       if (untrack(overlay) === 'party' && to.path.indexOf('/player') === 0) setOverlay('')
       if (to.path === '/home') {
+        // Reaching Home clears the library filters, so a library opened from here starts unfiltered (fork).
+        resetLibraryFilters()
         // The previous account's pages, kept alive in the back history, go once Home shows for the next.
         if (fresh) {
           fresh = false

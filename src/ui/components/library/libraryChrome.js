@@ -36,18 +36,20 @@ const searchField = (x, y, w, query, group, ms, extra) => ({
   ...extra,
 })
 
-// A letter of the jump strip, bare until focus outlines it in the accent.
-const letterButton = (letter, x, y, group, ms, extra) => ({
+// A letter of the letter strip, bare until focus outlines it in the accent. The picked letter
+// (fork) stays in the accent, bold on a faint fill.
+const letterButton = (letter, x, y, group, ms, extra, picked) => ({
   id: 'L-' + letter, group, kind: 'letter', letter, x, y, w: 44, h: 44, r: 6, ms,
   ring: true, ringBorder: ringOf(1, C.accent),
   label: letter, lfont: uiFont('medium'), lfontOn: uiFont('bold'), lsize: 22, lh: 44, ly: 0,
   lx: (44 - textWidth(letter, 22, 'medium')) / 2, lmax: 44,
   labelOff: C.os(0.85), labelOn: C.accent,
+  ...(picked ? { labelOff: C.accent, lfont: uiFont('bold'), base: C.os(0.12) } : null),
   ...extra,
 })
 
-const letterStrip = (x0, y, group, ms, extra) =>
-  LETTERS.map((l, i) => letterButton(l, x0 + i * 44, y, group, ms, extra))
+const letterStrip = (x0, y, group, ms, extra, picked) =>
+  LETTERS.map((l, i) => letterButton(l, x0 + i * 44, y, group, ms, extra, l === picked))
 
 // The Modern bar's labeled control: icon, name, what it's set to and, for the sort,
 // which way it runs.
@@ -140,7 +142,7 @@ const shift = (block, dx) => {
   block.texts.forEach((t) => { t.x += dx })
 }
 
-// s: { style, title, titleFont, count, crumbs, rootName, crumbFonts, query, info, letters,
+// s: { style, title, titleFont, count, crumbs, rootName, crumbFonts, query, info, letters, letter (the picked one),
 //      group, shuffle, show, settings, sortLabel, ascending, groupLabel, showLabel, displayLabel, ms,
 //      titleFace (the face the title measures in, when it isn't the body's), titleSpacing }
 const layout = (s) => {
@@ -165,9 +167,9 @@ const layout = (s) => {
     if (s.letters) {
       const top = 216 + rows.length * 70 - 4 + 20
       out.boxes.push({ k: 'dockRule', x: 30, y: top, w: 359, h: 1, color: C.os(0.08) })
-      out.texts.push({ k: 'caption', text: $L('Jump to letter'), x: 30, y: top + 25, size: 17, lh: 33, font: uiFont('medium'), color: C.os(0.6), spacing: 1 })
+      out.texts.push({ k: 'caption', text: $L('Filter by letter'), x: 30, y: top + 25, size: 17, lh: 33, font: uiFont('medium'), color: C.os(0.6), spacing: 1 })
       LETTERS.forEach((l, i) => {
-        out.controls.push(letterButton(l, 30 + (i % 7) * 52, top + 70 + Math.floor(i / 7) * 52, 'dock', ms))
+        out.controls.push(letterButton(l, 30 + (i % 7) * 52, top + 70 + Math.floor(i / 7) * 52, 'dock', ms, null, l === s.letter))
       })
     }
     out.gridX = 420 + SIDE
@@ -183,7 +185,7 @@ const layout = (s) => {
     out.controls.push(...title.controls.map((c) => ({ ...c, next: { down: '@bar' } })))
     out.texts.push(...title.texts)
     out.boxes.push({ k: 'bar', x: SIDE, y: 76, w: 1746, h: 82, r: 24, color: C.field })
-    const down = s.letters ? 'L-#' : 'out'
+    const down = s.letters ? 'L-' + (s.letter || '#') : 'out'
     const pills = [{ id: 'sort', icon: 'lib_sort', label: $L('Sort By'), value: s.sortLabel, arrow }]
     if (s.group) pills.push({ id: 'group', icon: 'lib_group', label: $L('Group By'), value: s.groupLabel })
     if (s.show) pills.push({ id: 'show', icon: 'lib_show', label: $L('Show'), value: s.showLabel })
@@ -208,7 +210,7 @@ const layout = (s) => {
     out.infoY = s.info ? y + 3 : -1
     if (s.info) y += INFO_H
     if (s.letters) {
-      out.controls.push(...letterStrip(SIDE, y + 12, 'letters', ms, { next: { up: '@bar', down: 'out' } }))
+      out.controls.push(...letterStrip(SIDE, y + 12, 'letters', ms, { next: { up: '@bar', down: 'out' } }, s.letter))
       y += 70
     }
     out.gridTop = y
@@ -234,7 +236,7 @@ const layout = (s) => {
     out.controls.push(iconButton(id, icon, x, y + 12, 44, 'toolbar', ms, { next: { down: 'out' } }))
     x += 47
   })
-  if (s.letters) out.controls.push(...letterStrip(x - 3 + 15, y + 12, 'toolbar', ms, { next: { down: 'out' } }))
+  if (s.letters) out.controls.push(...letterStrip(x - 3 + 15, y + 12, 'toolbar', ms, { next: { down: 'out' } }, s.letter))
   out.gridTop = y + 70
   return out
 }
