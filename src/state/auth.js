@@ -6,6 +6,7 @@ import { initStorage, getFromStorage, saveToStorage, removeFromStorage } from '.
 import { clearAnimeMarkerCache } from '../services/animeMarkersApi.js'
 import { clearPosterBadges } from '../services/posterBadgesApi.js'
 import { resetLibraryScope } from '../services/libraryScope.js'
+import { resetArchiveInfo } from '../services/archiveApi.js'
 import { resetBlockedContentGate } from '../services/blockedContentGate.js'
 import { clearMergedTitleReads } from '../services/mergedTitleReads.js'
 import { clearMembershipCache } from '../services/itemMembershipService.js'
@@ -90,6 +91,8 @@ const clearSessionCaches = () => {
   clearAnimeMarkerCache()
   clearPosterBadges()
   resetLibraryScope()
+  // The Archive plugin's shelves and what this account may do with them.
+  resetArchiveInfo()
   resetBlockedContentGate()
   clearMergedTitleReads()
   clearMembershipCache()

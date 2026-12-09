@@ -24,6 +24,24 @@ export const ratingLabel = (style, ud, intervals) => {
   return $L('Rated')
 }
 
+// The Archive and Soft Delete buttons for the shelves the Archive plugin gives this viewer. `a` is
+// Details' archive state: { status, busy } from services/archiveApi's readArchiveStatus.
+export const archiveButtons = (a) => {
+  const st = a && a.status
+  if (!st) return []
+  const archived = st.location === 'Archive'
+  const binned = st.location === 'SoftDelete'
+  const moving = $L('Moving…')
+  return [
+    { id: 'archive', icon: archived ? 'unarchive' : 'archive', active: a.busy === 'archive',
+      label: a.busy === 'archive' ? moving : archived ? $L('Restore from Archive') : $L('Move to Archive'),
+      when: archived ? st.canRestore : st.canArchive },
+    { id: 'softDelete', icon: binned ? 'undoSoftDelete' : 'softDelete', active: a.busy === 'softDelete',
+      label: a.busy === 'softDelete' ? moving : binned ? $L('Undo Soft Delete') : $L('Soft Delete'),
+      when: binned ? st.canRestore : st.canSoftDelete },
+  ]
+}
+
 const offersGoToSeries = (p) => {
   const t = p.item.Type
   return Boolean(((t === 'Episode' || t === 'Season') && p.item.SeriesId) || (t === 'Book' && !p.bookSeriesItem && String(p.item.SeriesName || '').trim()))
@@ -39,6 +57,7 @@ export const catalogue = (p) => {
   const isPerson = t === 'Person'
   const isPlaylist = t === 'Playlist'
   const tracks = p.playlistTracks
+  const wl = p.watchlist
   return [
     { id: 'seerrRequest', when: sr.showsRequest, parts: [
       { id: 'seerrRequest', when: sr.offersRequest, icon: 'request', label: sr.requestLabel },
@@ -58,12 +77,16 @@ export const catalogue = (p) => {
     { id: 'watchWithGroup', icon: 'group', label: $L('Watch with group'), when: p.inSyncPlayGroup && t !== 'Book' && t !== 'Photo' && !isPerson },
     { id: 'watched', icon: 'watched', label: ud.Played ? $L('Watched') : $L('Mark as Watched'), active: !!ud.Played, when: !isPerson },
     { id: 'favorite', icon: 'favorite', label: ud.IsFavorite ? $L('Favorited') : $L('Favorite'), active: !!ud.IsFavorite, when: offersFavorite(isPerson, p.serverUrl) },
+    // The fork's Watchlist playlist on the server, apart from Seerr's own watchlist (seerrWatchlist).
+    { id: 'watchlist', icon: wl && wl.on ? 'watchlistOn' : 'watchlist', label: wl && wl.on ? $L('On My Watchlist') : $L('Add to My Watchlist'), active: !!(wl && wl.on), when: Boolean(wl) },
     { id: 'personDisplay', icon: 'tune', label: $L('Display'), when: isPerson },
     { id: 'personalRating', icon: ratingIcon(p.ratingStyle, ud), label: ratingLabel(p.ratingStyle, ud, p.ratingIntervals), when: p.showsPersonalRating },
     { id: 'goToSeries', icon: 'series', label: $L('Go to Series'), when: offersGoToSeries(p) },
     { id: 'playlist', icon: 'playlist', label: $L('Add to Playlist'), when: !isPerson },
     { id: 'collection', icon: 'collection', label: $L('Add to Collection'), when: p.canAddToCollection },
     { id: 'deleteFiles', icon: 'delete', label: $L('Delete'), when: !!it.CanDelete },
+    // The Archive plugin's shelves (fork): each button takes the title onto its shelf, or back off it.
+    ...archiveButtons(p.archive),
     { id: 'artwork', icon: 'artwork', label: $L('Change Artwork'), when: p.canChangeArtwork },
     { id: 'seerrWatchlist', icon: sr.onWatchlist ? 'watchlistOn' : 'watchlist', label: sr.onWatchlist ? $L('On Watchlist') : $L('Add to Watchlist'), active: sr.onWatchlist, when: sr.showsWatchlist },
     { id: 'seerrReportIssue', icon: 'reportIssue', label: $L('Report Issue'), when: sr.showsReportIssue },

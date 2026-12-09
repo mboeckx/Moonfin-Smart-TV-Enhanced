@@ -31,11 +31,16 @@ export const DETAIL_BUTTONS = [
 	{id: 'watchWithGroup', label: 'Watch with group', subtitle: 'Shows in a SyncPlay group, or where you can pick for a Watch Party'},
 	{id: 'watched', label: 'Mark Watched'},
 	{id: 'favorite', label: 'Favorite'},
+	// The fork's Watchlist playlist on the server. Seerr's own watchlist is seerrWatchlist below.
+	{id: 'watchlist', label: 'My Watchlist', subtitle: 'The Watchlist playlist on your server, for films and series'},
 	{id: 'personalRating', label: 'Rate'},
 	{id: 'goToSeries', label: 'Series'},
 	{id: 'playlist', label: 'Add to Playlist'},
 	{id: 'collection', label: 'Add to Collection'},
 	{id: 'deleteFiles', label: 'Delete'},
+	// The Archive plugin's buttons (fork).
+	{id: 'archive', label: 'Archive', subtitle: 'Only shows when the Archive plugin gives you this button'},
+	{id: 'softDelete', label: 'Soft Delete', subtitle: 'Only shows when the Archive plugin gives you this button'},
 	{id: 'artwork', label: 'Change Artwork'},
 	{id: 'seerrWatchlist', label: 'Watchlist'},
 	{id: 'seerrReportIssue', label: 'Report Issue'},

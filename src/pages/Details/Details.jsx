@@ -18,6 +18,9 @@ import { getServerType, getServerUrl, getApiKey } from '../../services/jellyfinA
 import * as userDataSync from '../../services/userDataSync.js'
 import { withoutBlockedItems } from '../../services/parentalControls.js'
 import { startServerShuffle } from '../../services/serverShuffle.js'
+import { PLACE, canSeePlace, moveTitle, readArchiveInfo, readArchiveStatus } from '../../services/archiveApi.js'
+import { isOnWatchlist, toggleWatchlist, watchlistMessage } from '../../services/watchlistPlaylist.js'
+import { forgetCachedListItem } from '../../services/libraryListCache.js'
 import { buildDisplayRatings, fetchEpisodeRatings, fetchRatings, getContentType, getTmdbId, isMdblistEnabled, isRatingSourceEnabled } from '../../services/mdblistApi.js'
 import { searchesForTrailer } from '../../services/youtubeTrailer.js'
 import { formatDetailReleaseDate } from '../../utils/dateFormat.js'
@@ -220,6 +223,9 @@ export default function Details(props) {
     m.seerr = idleSeerr()
     m.seerrDone = false
     m.copies = null
+    // The fork's Archive plugin state ({ status, busy }) and My Watchlist ({ on } on films and series).
+    m.archive = { status: null, busy: null }
+    m.watchlist = null
     m.ratings = []
     m.ratingsDone = false
     m.companies = null
@@ -315,6 +321,21 @@ export default function Details(props) {
     m.item = item
     // Whether a recording is someone else's decides Add to My Recordings, which follows a moment later.
     if (!item.IsFolder && ownersCoverServer(m.srv)) lookupOwners({ itemIds: [item.Id] })
+    readArchiveStatus(m.api, item).then((status) => {
+      if (!ctx.alive() || !status) return
+      m.archive = { status, busy: null }
+      paintSoon()
+    })
+    if ((item.Type === 'Movie' || item.Type === 'Series') && !isSeerrOnlyItem(item)) {
+      m.watchlist = { on: false }
+      isOnWatchlist(m.api, item)
+        .then((on) => {
+          if (!ctx.alive() || !on) return
+          m.watchlist = { on: true }
+          paintSoon()
+        })
+        .catch(() => {})
+    }
     loadServerCopies(item, props.card, s, ctx.alive).then((copies) => {
       if (!ctx.alive() || !copies) return
       m.copies = copies
@@ -699,6 +720,8 @@ export default function Details(props) {
       offersStreamOptions: supportsSelection && !isKidsMode(s),
       bookSeriesItem: m.bookSeries,
       serverName: m.copies ? m.copies.self._serverName || $L('Server') : '',
+      archive: m.archive,
+      watchlist: m.watchlist,
     }
 
     m.input = actionInput
@@ -1101,6 +1124,8 @@ export default function Details(props) {
     else if (id === 'playlist') modal('openAddTo', 'playlist', it)
     else if (id === 'collection') modal('openAddTo', 'collection', it)
     else if (id === 'deleteFiles') modal('openDelete', it)
+    else if (id === 'archive' || id === 'softDelete') moveToShelf(id)
+    else if (id === 'watchlist') flipWatchlist()
     else if (id === 'artwork') modal('openArtwork', it)
     else if (id === 'admin') modal('openIdentify', it)
     else if (id === 'more') modal('openMore', m.behind)
@@ -1313,8 +1338,71 @@ export default function Details(props) {
     if (choice.local) playItem(choice.local, false)
     else router.to(`/trailer/${choice.videoId}`, { videoId: choice.videoId, title: m.item.Name || '' })
   }
+  // The fork's My Watchlist button: puts the film or series on its Watchlist playlist, or takes it off.
+  const flipWatchlist = async () => {
+    const it = m.item
+    const gen = m.gen
+    if (!it || !m.watchlist || m.watchlist.busy) return
+    m.watchlist = { ...m.watchlist, busy: true }
+    try {
+      const result = await toggleWatchlist(m.api, it)
+      if (gen !== m.gen) return
+      m.watchlist = { on: ['added', 'created', 'already'].indexOf(result.status) >= 0 }
+      toast(watchlistMessage(result, it, $L))
+    } catch (e) {
+      console.error('[details] watchlist change failed', e)
+      if (gen !== m.gen) return
+      m.watchlist = { on: m.watchlist.on }
+      toast(watchlistMessage(null, it, $L))
+    }
+    paint()
+  }
+  // The Archive plugin's buttons (fork). A move takes the files to another library on disk, so the
+  // title leaves the list it was opened from and comes back elsewhere under a new id: the page
+  // leaves the way a delete does, and that list comes back on the spot the title held.
+  const MOVING = () => ({ Archive: $L('Moving to the archive…'), SoftDelete: $L('Soft deleting…'), Library: $L('Moving back to the library…') })
+  const MOVED = () => ({ Archive: $L('Moved to the archive'), SoftDelete: $L('Soft deleted'), Library: $L('Moved back to the library') })
+  const MOVED_UNSCANNED = () => ({
+    Archive: $L('Moved to the archive. It shows up there once the server finishes scanning.'),
+    SoftDelete: $L('Soft deleted. It shows up there once the server finishes scanning.'),
+    Library: $L('Moved back. It shows up in the library once the server finishes scanning.'),
+  })
+  const moveToShelf = async (id) => {
+    const it = m.item
+    const st = m.archive && m.archive.status
+    if (!it || !st || m.archive.busy) return
+    const gen = m.gen
+    const shelf = id === 'archive' ? PLACE.ARCHIVE : PLACE.SOFT_DELETE
+    const to = st.location === shelf ? PLACE.LIBRARY : shelf
+    m.archive = { ...m.archive, busy: id }
+    paint()
+    toast(MOVING()[to])
+    let result
+    try {
+      result = await moveTitle(m.api, it.Id, to, { isCancelled: () => gen !== m.gen })
+    } catch (e) {
+      result = { state: 'Failed', error: e && e.status === 403 ? $L("You aren't allowed to move this title there.") : null }
+    }
+    if (gen !== m.gen) return
+    m.archive = { ...m.archive, busy: null }
+    if (result.state === 'Failed') {
+      paint()
+      return toast(result.error || $L('Could not move this title'))
+    }
+    toast(result.state === 'Done' ? MOVED()[to] : MOVED_UNSCANNED()[to])
+    forgetCachedListItem(it.Id)
+    if (props.quickLook) return props.onQuickLookClose && props.onQuickLookClose()
+    if (page) return router.back()
+    // Without a page to go back from, the title opens in its new place when the viewer can see it there.
+    const info = await readArchiveInfo(m.api)
+    if (gen !== m.gen) return
+    if (result.state === 'Done' && result.newItemId && canSeePlace(info, to)) return router.to(`/details/${result.newItemId}`, detailsData(props.server), { replace: true })
+    m.archive = { status: null, busy: null }
+    paint()
+  }
   const onDeleted = () => {
     if (m.actTarget) return dropPick()
+    if (m.item) forgetCachedListItem(m.item.Id)
     if (props.quickLook) return props.onQuickLookClose && props.onQuickLookClose()
     router.back()
   }

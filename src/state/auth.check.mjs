@@ -37,6 +37,7 @@ const STUBS = {
   'services/animeMarkersApi.js': noop(['clearAnimeMarkerCache']),
   'services/posterBadgesApi.js': noop(['clearPosterBadges']),
   'services/libraryScope.js': noop(['resetLibraryScope']),
+  'services/archiveApi.js': noop(['resetArchiveInfo']),
   'services/blockedContentGate.js': noop(['resetBlockedContentGate']),
   'services/mergedTitleReads.js': noop(['clearMergedTitleReads']),
   'services/itemMembershipService.js': noop(['clearMembershipCache']),

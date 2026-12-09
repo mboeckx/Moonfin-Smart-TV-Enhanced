@@ -6,7 +6,7 @@ import { applyButtonLimit, arrange, countSplit, seerrOnlyRow, splitSlots, DETAIL
 import { isKidsMode, kidsModeButtons } from '../../../utils/kidsMode.js'
 import { getServerType } from '../../../services/jellyfinApi.js'
 import { searchesForTrailer } from '../../../services/youtubeTrailer.js'
-import { ratingIcon, ratingLabel } from '../modern/actions.js'
+import { archiveButtons, ratingIcon, ratingLabel } from '../modern/actions.js'
 
 const trackName = (stream, i) => stream.DisplayTitle || stream.Language || `${$L('Track')} ${i + 1}`
 
@@ -46,11 +46,13 @@ export const classicActions = (p, tracks) => {
     { id: 'watchWithGroup', when: p.inSyncPlayGroup && !isBook && t !== 'Photo' && t !== 'Person', icon: 'group', label: $L('Watch with group') },
     { id: 'watched', when: true, icon: 'watched', label: ud.Played ? $L('Watched') : $L('Mark as Watched'), state: ud.Played ? 'watched' : '' },
     { id: 'favorite', when: true, icon: 'favorite', label: ud.IsFavorite ? $L('Favorited') : $L('Favorite'), state: ud.IsFavorite ? 'favorited' : '' },
+    { id: 'watchlist', when: Boolean(p.watchlist), icon: p.watchlist && p.watchlist.on ? 'watchlistOn' : 'watchlist', label: p.watchlist && p.watchlist.on ? $L('On My Watchlist') : $L('Add to My Watchlist'), state: p.watchlist && p.watchlist.on ? 'favorited' : '' },
     { id: 'personalRating', when: p.showsPersonalRating, icon: ratingIcon(p.ratingStyle, ud), label: ratingLabel(p.ratingStyle, ud, p.ratingIntervals) },
     { id: 'goToSeries', when: goToSeries, icon: 'series', label: $L('Go to Series') },
     { id: 'playlist', when: true, icon: 'playlist', label: $L('Add to Playlist') },
     { id: 'collection', when: p.canAddToCollection, icon: 'collection', label: $L('Add to Collection') },
     { id: 'deleteFiles', when: Boolean(it.CanDelete), icon: 'delete', label: $L('Delete') },
+    ...archiveButtons(p.archive),
     { id: 'seerrWatchlist', when: sr.showsWatchlist, icon: sr.onWatchlist ? 'watchlistOn' : 'watchlist', label: sr.onWatchlist ? $L('On Watchlist') : $L('Add to Watchlist') },
     { id: 'seerrReportIssue', when: sr.showsReportIssue, icon: 'reportIssue', label: $L('Report Issue') },
     { id: 'seerrManage', when: sr.showsManageSlot, parts: [
