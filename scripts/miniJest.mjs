@@ -163,3 +163,15 @@ export const run = async (label) => {
   }
   console.log(`${label} ok (${suites.length})`)
 }
+
+// The app's older modules import their neighbours without the .js extension, which Vite resolves
+// and Node doesn't. Call this before importing one (dynamically, since static imports load first).
+export const allowExtensionlessImports = async () => {
+  const { registerHooks } = await import('node:module')
+  registerHooks({
+    resolve(spec, ctx, next) {
+      if ((spec.startsWith('.') || spec.startsWith('file:')) && !/\.(m?js|jsx|json)$/.test(spec)) spec += '.js'
+      return next(spec, ctx)
+    },
+  })
+}

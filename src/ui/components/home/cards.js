@@ -276,7 +276,8 @@ export const classicCard = (it, i, { s, cardType, imageType, hideProgress, hideC
         : ''
   // Home's cards give a movie or series its year as the second line. Elsewhere it's the subtitle.
   const year = !plain && (it.Type === 'Movie' || it.Type === 'Series') && it.ProductionYear ? String(it.ProductionYear) : ''
-  const second = (it._calendarDate && it.Subtitle) || year || it.Subtitle || ''
+  // On a person's page the line says who they played or what they did, which beats the year (fork).
+  const second = it._personRole || (it._calendarDate && it.Subtitle) || year || it.Subtitle || ''
   const line1 = isBanner ? [title, episodeInfo || musicInfo || it.Subtitle].filter(Boolean).join('  •  ') : title
   const line2 = isBanner ? '' : episodeInfo || musicInfo || second
   // Off Home a series name heads an episode or season in 600, any other title in 500.

@@ -4,6 +4,7 @@ import { api, getServerUrl, getApiKey } from '../../../services/jellyfinApi.js'
 import * as seerrApi from '../../../services/seerrApi.js'
 import { fetchTmdbDetails } from '../../../services/externalRowsApi.js'
 import { retainPermitted } from '../../../services/libraryScope.js'
+import { withoutShelfItems } from '../../../services/archiveApi.js'
 import { bareId } from '../../../utils/libraryScopeRules.js'
 import { getActiveParentalFilter, withoutBlockedItems } from '../../../services/parentalControls.js'
 import { IMDB_PRESETS, fetchCustomHomeRow, fetchExternalPresetRow } from '../../../utils/externalHomeRows.js'
@@ -391,12 +392,15 @@ export const loadFeaturedItems = async () => {
       const readSource = (id) => (collectionIds.indexOf(id) >= 0 ? api.getCollectionItems(id, 50) : api.getRandomItems(s.featuredContentType, count * 2, id, null, fields))
       items = pickFrom(await readFeaturedSources(sourceIds, readSource, isUsable, count))
     } else {
-      items = itemsOf(await api.getRandomItems(s.featuredContentType, count, null, null, fields))
+      // Extra titles are drawn so the bar stays full once archived titles are taken out.
+      items = (await withoutShelfItems(api, itemsOf(await api.getRandomItems(s.featuredContentType, count * 2, null, null, fields)))).slice(0, count)
     }
   }
 
   if (externalIds.length && hasSourceFilter) items = await withExternalSlides(items, externalIds, s, dated)
 
+  // Titles on the Archive plugin's shelves stay off the bar.
+  items = await withoutShelfItems(api, items)
   const kept = items.filter((item) => item.Type !== 'BoxSet' && matchesContentType(item, s.featuredContentType))
   return followedFirst(sortFeaturedItems(withoutExcludedGenres(kept, s.excludedGenres), s.mediaBarSortOrder), followed)
 }

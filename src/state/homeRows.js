@@ -6,6 +6,8 @@
 import $L from '../services/i18n.js'
 import { api, HOME_ROW_ITEM_FIELDS, getApiKey, getServerUrl, getServerType, getUserId, resolveItemsByProviderIds } from '../services/jellyfinApi.js'
 import { scopedGetItems } from '../services/libraryScope.js'
+import { readArchiveInfo } from '../services/archiveApi.js'
+import { orderMyMedia } from '../utils/myMediaOrder.js'
 import { getActiveParentalFilter, withoutBlockedItems } from '../services/parentalControls.js'
 import { fetchSeasonalRow } from '../services/externalRowsApi.js'
 import { mergeHomeRows } from '../utils/homeLayout.js'
@@ -141,8 +143,11 @@ export const pageRow = async (r) => {
 }
 
 // My Media's tiles: every library, the Live TV one too, except in Kids Mode.
-const libraryTiles = (ctx) =>
-  librariesForNav(ctx.allLibs, false, { hideLiveTv: isKidsMode(ctx.s) }).map((lib) => ({ ...lib, Type: 'CollectionFolder', isLibraryTile: true }))
+// Movies, shows and collections lead, and the Archive plugin's shelves come last.
+const libraryTiles = async (ctx) => {
+  const shelves = await readArchiveInfo(api).catch(() => null)
+  return orderMyMedia(librariesForNav(ctx.allLibs, false, { hideLiveTv: isKidsMode(ctx.s) }), shelves).map((lib) => ({ ...lib, Type: 'CollectionFolder', isLibraryTile: true }))
+}
 
 export const parseHiddenMap = (val) => {
   if (!val) return {}
@@ -376,9 +381,9 @@ const LOADERS = {
     const readHead = (limit) => readNextUp(ctx)(limit).then((res) => ({ ...res, Items: notIn(res.Items, r.Items) }))
     return [pageable(row('nextup', $L('Next Up'), notIn(n.Items, r.Items), 'landscape'), n, NEXT_UP_LIMIT, readHead)]
   },
-  'library-tiles': async (ctx) => [row('library-tiles', $L('My Media'), libraryTiles(ctx), 'landscape', { isLibraryRow: true })],
+  'library-tiles': async (ctx) => [row('library-tiles', $L('My Media'), await libraryTiles(ctx), 'landscape', { isLibraryRow: true })],
   // The same libraries drawn as icon buttons instead of artwork tiles.
-  librarybuttons: async (ctx) => [row('librarybuttons', $L('Library Buttons'), libraryTiles(ctx), 'square', { isLibraryRow: true, isButtonRow: true })],
+  librarybuttons: async (ctx) => [row('librarybuttons', $L('Library Buttons'), await libraryTiles(ctx), 'square', { isLibraryRow: true, isButtonRow: true })],
   livetv: async (ctx) => {
     const lib = ctx.allLibs.find((l) => String(l.CollectionType || '').toLowerCase() === 'livetv')
     if (!lib) return []

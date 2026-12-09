@@ -12,6 +12,7 @@ import { fromServerStream, matchSeriesTrackIndex } from '../../utils/seriesTrack
 import { isStreamlessStaticSource, probedSources } from '../../utils/placeholderSource.js'
 import { mergeEpisodeCast, mergeEpisodePeople, resolveParentCast } from '../../utils/episodeCast.js'
 import { withPersonRoles } from '../../utils/personCredits.js'
+import { withoutArchivedForPerson } from '../../services/archiveApi.js'
 import { sectionVisibility } from '../../utils/detailSectionLayout.js'
 import { loadTmdbReviews, reviewsQuery } from '../../utils/tmdbReviews.js'
 import * as playback from '../../services/playback.js'
@@ -327,7 +328,11 @@ export const loadLists = async (data, { set, get, alive, collection, wantsCollec
   if (t === 'Person') {
     const films = await api.getItemsByPerson(id, 50).catch(() => null)
     if (!alive()) return
-    if (films) set({ similar: withPersonRoles(keep(films), id) })
+    if (!films) return
+    // The Archive plugin can keep archived titles off a person's page (fork).
+    const shown = await withoutArchivedForPerson(api, id, keep(films))
+    if (!alive()) return
+    set({ similar: withPersonRoles(shown, id) })
   }
 }
 
