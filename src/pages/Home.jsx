@@ -32,6 +32,7 @@ import { playThemeMusic, releaseThemeMusic } from '../state/themeMusic.js'
 import { shell, shellApp } from '../state/shell/shellState.js'
 import * as seerrApi from '../services/seerrApi.js'
 import { api, getApiKey, getServerUrl, getUserId } from '../services/jellyfinApi.js'
+import { withoutShelfItems } from '../services/archiveApi.js'
 import { getBlockedRatings } from '../services/parentalControls.js'
 import * as gamesApi from '../services/gamesApi.js'
 import { mediaPreviewAllowedOnDevice } from '../services/mediaPreviewSource.js'
@@ -336,12 +337,24 @@ export default function Home(props) {
   // Items already remembered show on the spot, and a fresh draw only follows if the bar's settings changed.
   // Otherwise the draw starts and the last set stored for these settings shows while it runs. Silo's
   // artwork is signed per session, so a stored set would come back without pictures.
+  // A title archived since a kept set was drawn leaves it (fork).
+  const recheckShelves = (items) => {
+    withoutShelfItems(api, items)
+      .then((kept) => {
+        const mem = cache.memoryCache
+        if (kept.length === items.length || mem.featuredItems !== items) return
+        mem.featuredItems = kept
+        showBar(kept)
+      })
+      .catch(() => {})
+  }
   const primeFeatured = async (remembered, rememberedKey) => {
     if (remembered && remembered.length) {
       cache.memoryCache.featuredItems = remembered
       cache.memoryCache.featuredConfigKey = rememberedKey
       showBar(remembered)
       fetchFreshFeatured(remembered)
+      recheckShelves(remembered)
       return
     }
     const mem = cache.memoryCache
@@ -354,6 +367,7 @@ export default function Home(props) {
       mem.featuredItems = stored
       mem.featuredConfigKey = key
       showBar(stored)
+      recheckShelves(stored)
       return
     }
     await fresh
