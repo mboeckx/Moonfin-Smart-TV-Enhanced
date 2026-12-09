@@ -1,0 +1,9 @@
+shell/**/www
+bin
+obj
+.vs
+*.user
+AppPackages
+BundleArtifacts
+Package.Build.appxmanifest
+.cert

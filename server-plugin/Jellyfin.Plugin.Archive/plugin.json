@@ -1,5 +1,5 @@
 {
-	"//": "Everything Jellyfin shows about the plugin. scripts/build-jellyfin-plugin.js writes it into the zip's meta.json and the repository manifest. version is used when no version is passed to the build.",
+	"//": "Everything Jellyfin shows about the plugin. scripts/build-jellyfin-plugin.cjs writes it into the zip's meta.json and the repository manifest. version is used when no version is passed to the build.",
 	"name": "Archive",
 	"guid": "6f3c2a4e-8b1d-4f7a-9c2e-5a1b7d3e9f40",
 	"version": "1.2.0.0",
