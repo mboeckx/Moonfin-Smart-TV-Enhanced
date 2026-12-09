@@ -34,7 +34,7 @@ import * as settings from './state/settings.js'
 import { getStore, toast } from './state/store.js'
 import { flushSettingsPush } from './state/settingsSync.js'
 import { shell, setShellApp } from './state/shell/shellState.js'
-import { startIdle, wake } from './state/shell/idle.js'
+import { saverKey, startIdle, wake } from './state/shell/idle.js'
 import { markPopupsRead, pendingPopups } from './state/shell/messages.js'
 import { startConnection } from './state/shell/connection.js'
 import { releaseVideos, startLifecycle } from './state/shell/lifecycle.js'
@@ -448,6 +448,12 @@ const Shell = (props) => {
   const onKey = (e) => {
     keyAt = Date.now()
     if (shell.timesUp && timesUpRef && !isInside(activeElement(), timesUpRef)) timesUpRef.setFocus()
+    // OK and the colour keys on the screensaver act on the title it shows (fork).
+    if (!shell.timesUp && saverKey(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     if (wake() || (shell.timesUp && SWALLOW[e.keyCode])) {
       e.preventDefault()
       e.stopPropagation()

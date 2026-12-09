@@ -682,6 +682,13 @@ const openAvplay = async (o) => {
         avLastMs = streamMs
         if (advanced || Date.now() - avPlayIssuedAt > SETTLE_MS) settle()
       }
+      // The clock runs only while AVPlay plays. A paused flag left behind by some other path would
+      // keep the play button wrong and let the screensaver start over the film, so AVPlay's own
+      // state wins (fork).
+      if (avPaused && !heldPlay && tz.avplayGetState() === 'PLAYING') {
+        avPaused = false
+        playing()
+      }
       emit('time', avTime)
       const now = Date.now()
       if (now - lastTrackTry >= 500) {

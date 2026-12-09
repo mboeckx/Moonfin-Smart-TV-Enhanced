@@ -1,13 +1,22 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import * as settings from '../../../state/settings.js'
-import { api, getServerUrl } from '../../../services/jellyfinApi.js'
+import $L from '../../../services/i18n.js'
+import { api, getServerType, getServerUrl } from '../../../services/jellyfinApi.js'
+import { isShelfLibrary, readArchiveInfo, screensaverHiddenShelves, withoutShelfLibraries } from '../../../services/archiveApi.js'
+import { addToWatchlist, watchlistMessage } from '../../../services/watchlistPlaylist.js'
+import { router } from '../../../app/router.js'
+import { detailsData, playRoute } from '../../../state/libraryRoutes.js'
+import { getStore } from '../../../state/store.js'
+import { noteSaverActivity, setSaverKeyHandler, wake } from '../../../state/shell/idle.js'
+import { openArtworkFor } from '../modals/ItemMenuHost.jsx'
+import { batchOrder, freshFirst, pickBackdrop, rememberShown, saverKeyAction } from './saver/selection.js'
 import { getBackdropId, getImageUrl } from '../../../utils/helpers.js'
 import { formatClockTime, shiftedNow } from '../../../utils/clock.js'
 import { autocropLogoUrl } from '../../../utils/logoAutocrop.js'
 import { scrimSrc } from '../../../utils/scrimImage.js'
 import { shuffled } from '../../../utils/shuffled.js'
 import { logoUrl } from '../../images.js'
-import { fontFor, cssShift, normalLine, normalShift } from '../../text.js'
+import { fontFor, cssShift, normalLine, normalShift, textWidth } from '../../text.js'
 import Runner from './saver/Runner.jsx'
 import { gradientFrame, gradientImages, isGradientBackdrop } from './saver/gradient.js'
 import { logoCrop, sizerDims } from './saver/logo.js'
@@ -46,6 +55,8 @@ const COVER = { resizeMode: { type: 'cover' } }
 const FADE = { duration: 1000, easing: 'ease-in-out' }
 
 const pickOne = (values) => values[Math.floor(Math.random() * values.length)]
+// The notice's pill fits its text, 36px in on each side.
+const noticeWidth = (text) => Math.min(1200, 72 + Math.ceil(textWidth(String(text || ''), 30)))
 
 const includeItemTypesFor = (contentType) => {
   if (contentType === 'movies') return 'Movie'
@@ -62,19 +73,31 @@ const viewMatches = (collectionType, contentType) => {
 
 // One shuffled batch of titles with backdrops, from the chosen libraries and collections or every
 // movie and show library.
+// The fork's Shuffle Whole Library (on unless turned off) asks for a random draw instead, and the
+// Archive plugin's soft delete library never shows, its archive only when the viewer asked for it.
 const loadBackdropBatch = async (s) => {
   const contentType = s.screensaverContentType || 'both'
-  let parentIds = (s.screensaverLibraryIds || []).concat(s.screensaverCollectionIds || []).filter(Boolean)
+  const shuffle = s.screensaverShuffleLibrary !== false
+  const shelves = await readArchiveInfo(api)
+  const hidden = screensaverHiddenShelves(s.screensaverIncludeArchive === true)
+  let parentIds = (s.screensaverLibraryIds || [])
+    .filter((id) => !isShelfLibrary(shelves, id, hidden))
+    .concat(s.screensaverCollectionIds || [])
+    .filter(Boolean)
   if (parentIds.length === 0) {
     const views = await api.getAllLibraries()
-    parentIds = ((views && views.Items) || []).filter((v) => viewMatches(v.CollectionType, contentType)).map((v) => v.Id).filter(Boolean)
+    parentIds = withoutShelfLibraries((views && views.Items) || [], shelves, hidden)
+      .filter((v) => viewMatches(v.CollectionType, contentType))
+      .map((v) => v.Id)
+      .filter(Boolean)
   }
+  const order = batchOrder(shuffle, pickOne, SORT_FIELDS, SORT_ORDERS, START_OFFSETS)
   const query = {
     IncludeItemTypes: includeItemTypesFor(contentType),
     ExcludeItemTypes: 'BoxSet',
     Recursive: true,
-    SortBy: pickOne(SORT_FIELDS),
-    SortOrder: pickOne(SORT_ORDERS),
+    SortBy: order.SortBy,
+    SortOrder: order.SortOrder,
     Limit: BATCH_SIZE,
     Fields: ITEM_FIELDS,
     EnableTotalRecordCount: false,
@@ -82,7 +105,7 @@ const loadBackdropBatch = async (s) => {
   }
   const maxRating = s.screensaverAgeFilter ? s.screensaverMaxRating : null
   if (maxRating != null && RATING_MAP[maxRating]) query.MaxOfficialRating = RATING_MAP[maxRating]
-  const startIndex = pickOne(START_OFFSETS)
+  const startIndex = order.startIndex
   const fetchFrom = async (parentId) => {
     const run = (start) => {
       const params = { ...query, StartIndex: start }
@@ -95,9 +118,8 @@ const loadBackdropBatch = async (s) => {
   }
   const batches = parentIds.length > 0 ? await Promise.all(parentIds.map((id) => fetchFrom(id).catch(() => []))) : [await fetchFrom(null)]
   const excluded = (s.screensaverExcludedGenres || []).filter(Boolean)
-  return shuffled([].concat.apply([], batches))
-    .filter((it) => getBackdropId(it) && !(it.Genres || []).some((g) => excluded.indexOf(g) !== -1))
-    .slice(0, BATCH_SIZE)
+  const items = shuffled([].concat.apply([], batches)).filter((it) => getBackdropId(it) && !(it.Genres || []).some((g) => excluded.indexOf(g) !== -1))
+  return (shuffle ? freshFirst(items) : items).slice(0, BATCH_SIZE)
 }
 
 const ANCHORS = {
@@ -144,6 +166,12 @@ export default function Screensaver(props) {
   const [logoNat, setLogoNat] = createSignal(null)
   const [crop, setCrop] = createSignal(null)
   const [name, setName] = createSignal('')
+  // A short message over the screensaver for what a colour key did (fork).
+  const [notice, setNotice] = createSignal('')
+  const shuffle = s.screensaverShuffleLibrary !== false
+  let current = null
+  let noticeTimer = null
+  let swallowEnterUp = false
 
   let mover
   let orbit
@@ -238,9 +266,20 @@ export default function Screensaver(props) {
     raf = requestAnimationFrame(frame)
   }
 
-  const setItem = (item) => {
+  // Jellyfin and Emby take a backdrop's index and tag, which Shuffle Whole Library uses to vary the
+  // picture and let the TV cache it. Other servers get the title's first backdrop as before.
+  const backdropUrl = (item) => {
+    const type = getServerType()
+    const pick = type === 'jellyfin' || type === 'emby' ? pickBackdrop(item, shuffle) : null
+    if (pick) return getImageUrl(getServerUrl(), pick.id, `Backdrop/${pick.index}`, { maxWidth: 1920, quality: 80, tag: pick.tag })
     const id = getBackdropId(item)
-    setBack((id && getImageUrl(getServerUrl(), id, 'Backdrop', { maxWidth: 1920, quality: 80 })) || '')
+    return id && getImageUrl(getServerUrl(), id, 'Backdrop', { maxWidth: 1920, quality: 80 })
+  }
+
+  const setItem = (item) => {
+    current = item
+    if (shuffle) rememberShown(item.Id)
+    setBack(backdropUrl(item) || '')
     setName(item.Name || '')
     setLogoNat(null)
     setCrop(null)
@@ -300,6 +339,10 @@ export default function Screensaver(props) {
     timers = []
     run += 1
     batch = []
+    current = null
+    swallowEnterUp = false
+    clearTimeout(noticeTimer)
+    setNotice('')
     setBackOn(false)
     setBack('')
     setLogo('')
@@ -325,8 +368,70 @@ export default function Screensaver(props) {
     if (gradient && !raf) animateGradient()
   }
 
+  // OK and the colour keys on the title on show (fork). Over the player OK only wakes, as before.
+  const showNotice = (text) => {
+    if (!text || !props.visible) return
+    clearTimeout(noticeTimer)
+    setNotice(text)
+    noticeTimer = setTimeout(() => setNotice(''), 3500)
+  }
+  const overPlayer = () => /^\/(player|trailer)(\/|$)/.test((router.state && router.state.path) || '')
+  const canChangeArtwork = () => {
+    const user = getStore().user
+    return !!(user && user.Policy && user.Policy.IsAdministrator) && getServerType() === 'jellyfin'
+  }
+  const onSaverKey = (e) => {
+    if (!props.visible || !library) return false
+    const item = backOn() ? current : null
+    const action = saverKeyAction(e.keyCode, { shown: !!item, acts: !overPlayer() })
+    if (!action) return false
+    if (action === 'green') {
+      noteSaverActivity()
+      addToWatchlist(api, item)
+        .then((result) => showNotice(watchlistMessage(result, item, $L)))
+        .catch((err) => {
+          console.error('[Screensaver] Watchlist add failed:', err)
+          showNotice(watchlistMessage(null, item, $L))
+        })
+      return true
+    }
+    if (action === 'yellow') {
+      noteSaverActivity()
+      if (!canChangeArtwork()) {
+        showNotice($L('Only administrators can change artwork'))
+        return true
+      }
+      wake()
+      openArtworkFor(item)
+      return true
+    }
+    // OK: the press, keyup included, is kept from the screen underneath.
+    swallowEnterUp = true
+    wake()
+    if (action === 'wake') return true
+    const choice = s.screensaverEnterAction || 'play'
+    if (choice === 'details') router.to(`/details/${item.Id}`, detailsData(item))
+    else if (choice === 'play') {
+      // Through its details page, so a series picks its next episode and a started film resumes.
+      const [path, data] = playRoute(item)
+      router.to(path, data)
+    }
+    return true
+  }
+  const onKeyUp = (e) => {
+    if (!swallowEnterUp || e.keyCode !== 13) return
+    swallowEnterUp = false
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const offKeys = setSaverKeyHandler(onSaverKey)
+  window.addEventListener('keyup', onKeyUp, true)
+
   createEffect(on(() => props.visible, (v) => (v ? start() : stop())))
   onCleanup(() => {
+    offKeys()
+    window.removeEventListener('keyup', onKeyUp, true)
+    clearTimeout(noticeTimer)
     stop()
     if (raf) cancelAnimationFrame(raf)
     raf = null
@@ -422,6 +527,15 @@ export default function Screensaver(props) {
             <Runner x={(boxW - runnerSize) / 2} y={(boxH - runnerSize) / 2} size={runnerSize} speed={speed > 0 ? speed : 1} left={left()} />
           </Show>
         </view>
+      </view>
+      <view>
+        <Show when={notice()}>
+          <view x={960} y={96} mountX={0.5} width={noticeWidth(notice())} height={72} color="#000000cc" borderRadius={36}>
+            <text x={36} y={18} fontFamily={fontFor(notice(), 'regular')} fontSize={30} lineHeight={36} maxWidth={noticeWidth(notice()) - 72} maxLines={1} color="#ffffffff">
+              {notice()}
+            </text>
+          </view>
+        </Show>
       </view>
     </view>
   )

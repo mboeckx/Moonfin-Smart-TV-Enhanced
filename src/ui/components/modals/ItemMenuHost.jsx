@@ -16,6 +16,10 @@ let host = null
 // Whether the menu opened: false when the item offers nothing, so the hold can act as a press.
 export const openItemMenu = (item, options) => (host && item ? host(item, options || {}) : false)
 
+// Change Artwork for a title from outside its page, as the screensaver's yellow key does (fork).
+let artworkHost = null
+export const openArtworkFor = (item) => (artworkHost && item ? artworkHost(item) : false)
+
 export default function ItemMenuHost() {
   let modals = null
   let back = null
@@ -48,6 +52,15 @@ export default function ItemMenuHost() {
     if (!opened) back = null
     return opened
   }
-  onCleanup(() => (host = null))
+  artworkHost = (item) => {
+    if (!modals) return false
+    back = null
+    modals.openArtwork(item)
+    return true
+  }
+  onCleanup(() => {
+    host = null
+    artworkHost = null
+  })
   return <DetailModals ref={(h) => (modals = h)} page={page} tokens={tokens()} />
 }

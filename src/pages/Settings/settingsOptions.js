@@ -191,6 +191,13 @@ export const getUiScaleOptions = () => [
 	{ value: 1.3, label: $L('Maximum') }
 ];
 
+// What OK does while the screensaver shows a title (fork).
+export const getScreensaverEnterOptions = () => [
+	{ value: 'play', label: $L('Play') },
+	{ value: 'details', label: $L('Open Details') },
+	{ value: 'wake', label: $L('Wake Only') }
+];
+
 export const getScreensaverBackdropOptions = () => [
 	{ value: 'library', label: $L('Library Art') },
 	{ value: 'black', label: $L('Black') },

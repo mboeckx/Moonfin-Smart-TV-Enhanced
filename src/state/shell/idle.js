@@ -113,6 +113,19 @@ const noteActivity = () => {
   last = Date.now()
 }
 
+// The screensaver's own keys (fork): while it's up, OK and the colour keys can act on the title it
+// shows before any key wakes it. The handler returns true for a press it used.
+let saverKeys = null
+export const setSaverKeyHandler = (fn) => {
+  saverKeys = fn
+  return () => {
+    if (saverKeys === fn) saverKeys = null
+  }
+}
+export const saverKey = (e) => Boolean(shell.saver && saverKeys && saverKeys(e))
+// A key the screensaver used without waking counts as activity all the same.
+export const noteSaverActivity = () => noteActivity()
+
 // Any key wakes the screensaver without acting. True when the key did only that.
 export const wake = () => {
   noteActivity()

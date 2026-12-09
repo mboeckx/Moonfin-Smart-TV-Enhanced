@@ -12,6 +12,7 @@ import * as seerrApi from '../../services/seerrApi.js'
 import { api, getApiKey, getAuthHeader, getServerType, getServerUrl, getUserId } from '../../services/jellyfinApi.js'
 import { findPlexMoonbase, plexMoonbaseBase } from '../../services/plexMoonbase.js'
 import { watchParty } from '../../services/siloWatchParty.js'
+import { PLACE, readArchiveInfo, withoutShelfLibraries } from '../../services/archiveApi.js'
 import { fetchWithTimeout } from '../../utils/fetchTimeout.js'
 import { getDeviceCapabilities, getDeviceProfile, clearCapabilitiesCache } from '../../services/deviceProfile.js'
 import { NOTIFICATION_PREF_DEFAULTS, loadNotificationPrefs, setNotificationPref, subscribeNotificationPrefs } from '../../services/notificationPrefs.js'
@@ -165,6 +166,13 @@ export const loadCtx = (page) => {
       .catch(() => {})
   loadPrefs()
   if (!page._prefsSub) page._prefsSub = subscribeNotificationPrefs(loadPrefs)
+  // Whether the Archive plugin lets this account see the archive, for the screensaver's switch (fork).
+  readArchiveInfo(api)
+    .then((info) => {
+      data.archiveViewable = Boolean(info && info[PLACE.ARCHIVE] && info[PLACE.ARCHIVE].canView)
+      done()
+    })
+    .catch(() => {})
   readPosterLabels()
     .then((on) => {
       data.posterLabels = on
@@ -217,6 +225,7 @@ export const buildCtx = (page, s, version) => {
     hasLiveTv: data.hasLiveTv,
     hasLibrary: data.hasLibrary,
     posterLabelsAvailable: !!(s.useMoonfinPlugin && data.posterLabels),
+    archiveViewable: !!data.archiveViewable,
     serverType: getServerType(),
     isWebOS: isWebOS(),
     isTizen: isTizen(),
@@ -375,7 +384,9 @@ const makeActions = (page, data) => {
       openWhenLoaded(
         page,
         async () =>
-          (((await api.getAllLibraries()) || {}).Items || []).filter((lib) => {
+          // The Archive plugin's libraries aren't picked here (fork). The archive has its own switch,
+          // and soft deleted titles never show.
+          withoutShelfLibraries(((await api.getAllLibraries()) || {}).Items, await readArchiveInfo(api)).filter((lib) => {
             const type = lib && lib.CollectionType
             return type === 'movies' || type === 'tvshows' || !type
           }),

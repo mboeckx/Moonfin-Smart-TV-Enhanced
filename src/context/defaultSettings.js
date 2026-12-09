@@ -295,6 +295,13 @@ export const defaultSettings = {
 	screensaverLibraryIds: [],
 	screensaverCollectionIds: [],
 	screensaverExcludedGenres: [],
+	// The fork's own: archived titles in the screensaver, offered only to people the Archive plugin
+	// lets see the archive.
+	screensaverIncludeArchive: false,
+	// Draw screensaver titles at random from the whole library and vary the backdrop.
+	screensaverShuffleLibrary: true,
+	// What OK on the screensaver does with the title it shows: 'play', 'details' or 'wake'.
+	screensaverEnterAction: 'play',
 	loadingAnimationImage: 'moonfinLogo',
 	loadingAnimationSize: 'medium',
 	loadingAnimationPosition: 'middle',
