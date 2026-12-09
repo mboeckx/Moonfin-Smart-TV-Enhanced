@@ -414,7 +414,7 @@ export default function ClassicOverview(props) {
       onFocusChanged={setHas}
       onCaptureEnter={hold.down}
       onCaptureEnterRelease={hold.up}
-      onMenu={hold.menu}
+      onMenu={hold.menu} onGreen={hold.green}
       onUp={() => {
         const s = stop()
         // Up from a shelf with a See All stops there first.

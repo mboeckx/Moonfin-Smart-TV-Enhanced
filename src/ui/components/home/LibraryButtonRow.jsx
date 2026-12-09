@@ -104,7 +104,7 @@ export default function LibraryButtonRow(props) {
       }}
       onCaptureEnter={hold.down}
       onCaptureEnterRelease={hold.up}
-      onMenu={hold.menu}
+      onMenu={hold.menu} onGreen={hold.green}
       onEnter={() => {
         select()
         return true

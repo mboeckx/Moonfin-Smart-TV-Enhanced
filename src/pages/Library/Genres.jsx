@@ -400,7 +400,7 @@ export default function Genres(props) {
           }}
         </For>
       </view>
-      <view x={20} y={147} width={1880} height={VIEW_H} clipping onCaptureEnter={hold.down} onCaptureEnterRelease={hold.up} onMenu={hold.menu}>
+      <view x={20} y={147} width={1880} height={VIEW_H} clipping onCaptureEnter={hold.down} onCaptureEnterRelease={hold.up} onMenu={hold.menu} onGreen={hold.green}>
         <Show when={st.cards.length}>
           <Kept gone={() => (grid = null)}>
             <view x={GRID_X} width={GRID_W} height={VIEW_H}>

@@ -216,7 +216,7 @@ export default function GenresScreen(props) {
       onFocusChanged={setHas}
       onCaptureEnter={hold.down}
       onCaptureEnterRelease={hold.up}
-      onMenu={hold.menu}
+      onMenu={hold.menu} onGreen={hold.green}
       onUp={() => {
         if (header()) {
           props.host.onScreenUp()

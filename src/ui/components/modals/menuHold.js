@@ -2,6 +2,7 @@ import { onCleanup } from 'solid-js'
 import { openItemMenu } from './ItemMenuHost.jsx'
 import * as settings from '../../../state/settings.js'
 import { LONG_PRESS_MS } from '../../../utils/longPress.js'
+import { toggleCardWatchlist } from './watchlistKey.js'
 
 // The card menu for a list of cards outside Details: holding OK on a card for LONG_PRESS_MS opens
 // its menu, and a shorter press acts on the card on its release. The hold's repeats are dropped,
@@ -9,7 +10,8 @@ import { LONG_PRESS_MS } from '../../../utils/longPress.js'
 // `itemAt()` is the focused card's item (null lets OK through to the list), `press()` what OK does,
 // and `rowKey()` the row's key for Home's Continue Watching and Next Up options. Put `down` and `up`
 // on the list as onCaptureEnter and onCaptureEnterRelease, so they run before the list's own OK,
-// and `menu` as onMenu, for a remote with a menu key, which opens the menu at once.
+// and `menu` as onMenu, for a remote with a menu key, which opens the menu at once. `green` goes on
+// as onGreen and toggles the card's film or series on the watchlist (fork).
 const CONTINUE_ROWS = { resume: true, nextup: true, 'continue-nextup': true }
 
 export const menuOptions = (rowKey) =>
@@ -31,6 +33,7 @@ export const menuHold = (itemAt, press, rowKey) => {
       const it = itemAt()
       return !!(it && openItemMenu(it, { ...menuOptions(rowKey ? rowKey() : ''), held: false }))
     },
+    green: () => toggleCardWatchlist(itemAt()),
     down: () => {
       if (down) return true
       const it = itemAt()

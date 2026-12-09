@@ -381,7 +381,7 @@ export default function AuthorsScreen(props) {
       onFocusChanged={setHas}
       onCaptureEnter={hold.down}
       onCaptureEnterRelease={hold.up}
-      onMenu={hold.menu}
+      onMenu={hold.menu} onGreen={hold.green}
       onUp={key(up)}
       onDown={key(down)}
       onLeft={key(left)}

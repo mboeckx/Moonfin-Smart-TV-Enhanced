@@ -384,7 +384,7 @@ export default function GenreBrowse(props) {
           }}
         </For>
       </view>
-      <view x={20} y={283} width={1880} height={VIEW_H} clipping onCaptureEnter={hold.down} onCaptureEnterRelease={hold.up} onMenu={hold.menu}>
+      <view x={20} y={283} width={1880} height={VIEW_H} clipping onCaptureEnter={hold.down} onCaptureEnterRelease={hold.up} onMenu={hold.menu} onGreen={hold.green}>
         <Show when={st.cards.length}>
           <Kept gone={() => (grid = null)}>
             <Grid

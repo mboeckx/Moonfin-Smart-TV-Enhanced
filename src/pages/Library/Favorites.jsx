@@ -722,7 +722,7 @@ export default function Favorites(props) {
           <FocusedInfo x={48} y={147} w={1824} variant="hud" item={st.focused} />
         </Show>
       </view>
-      <view x={20} y={st.gridTop} width={1880} height={st.viewH} clipping onCaptureEnter={hold.down} onCaptureEnterRelease={hold.up} onMenu={hold.menu}>
+      <view x={20} y={st.gridTop} width={1880} height={st.viewH} clipping onCaptureEnter={hold.down} onCaptureEnterRelease={hold.up} onMenu={hold.menu} onGreen={hold.green}>
         <Show when={gridKey()} keyed>
           {() => (
             <Kept gone={() => (grid = null)}>
