@@ -75,6 +75,11 @@ const songUrl = async (api, via, ownerId, songId) => {
 }
 
 // `server` is the other server's record when the title is from one (Details' props.server).
+// Titles the server said have no theme song, for as long as the app runs, so opening one again
+// skips the lookup (fork). Keyed by server, since ids are per server. Only a clean empty answer goes
+// in; a failed lookup is asked again next time.
+const withoutTheme = new Set()
+
 export const playThemeMusic = async (who, item, server) => {
   owner = who
   asked = { item, server }
@@ -89,10 +94,13 @@ export const playThemeMusic = async (who, item, server) => {
   silence()
   const my = gen
   sourceId = id
+  const api = getApiForItem(server || item) || activeApi
+  const missKey = `${(server && server._serverUrl) || item._serverUrl || getServerUrl() || ''}|${id}`
+  if (withoutTheme.has(missKey)) return
   try {
-    const api = getApiForItem(server || item) || activeApi
     const res = await api.getThemeSongs(id)
     const songs = (res && res.Items) || []
+    if (res && Array.isArray(res.Items) && !songs.length) withoutTheme.add(missKey)
     if (my !== gen || !songs.length) return
     const song = songs[Math.floor(Math.random() * songs.length)]
     const url = await songUrl(api, server || item, (res && res.OwnerId) || id, song.Id)

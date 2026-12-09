@@ -8,7 +8,7 @@ import { theme } from '../../../theme.js'
 // with its crumbs and round buttons, the filter bar, then either a row per image category or one
 // category's grid. Body pieces are laid out in the scroller's own coordinates (0,0 at its top
 // left), and the holder shifts each row sideways and the whole body up. Every line of text sits in
-// a 33px line box. `measure(text, size, weight)` gives widths and `urlOf(itemId, category, tag)`
+// a 33px line box. `measure(text, size, weight)` gives widths and `urlOf(itemId, category, tag, index)`
 // the server's image URL.
 export const CONTENT = { x: 129, y: 106, w: 1662, bottom: 974 }
 const SIZES = {
@@ -53,7 +53,7 @@ const cardsFor = (s, category, remote, preview) => {
   const [w, h] = cardSize(category, it.Type)
   const imageWidth = getRemoteImageWidth(category, it.Type)
   const tags = getCurrentTags(it, category)
-  const cards = tags.map((tag, i) => ({ id: `card:${category}:c${i}`, kind: 'current', w, h, index: i, src: s.urlOf(it.Id, category, tag), canDelete: s.canDelete }))
+  const cards = tags.map((tag, i) => ({ id: `card:${category}:c${i}`, kind: 'current', w, h, index: i, src: s.urlOf(it.Id, category, tag, i), canDelete: s.canDelete }))
   const loading = !preview ? false : Boolean(s.loading[category])
   if (loading) cards.push({ id: `load:${category}`, kind: 'loading', w, h })
   if (!loading) {

@@ -83,7 +83,9 @@ export default function ArtworkModal(props) {
         item: it, view: view(), gridCategory: gridCategory(), categories: categories(), remote: filtered(), loading: loading() || {},
         onlyLang: onlyLang(), resolution: resolution(), hasSources: sources().length > 0, canDelete: getServerType() !== 'silo',
         canBack: hi() > 0, canForward: hi() < histLen() - 1,
-        urlOf: (id, category, tag) => getImageUrl(server, id, category, { maxWidth: 400, tag }),
+        // Backdrops are a list, and a request without a position gets the first, so each card asks
+        // for its own (fork).
+        urlOf: (id, category, tag, index) => getImageUrl(server, id, category === 'Backdrop' && index != null ? `Backdrop/${index}` : category, { maxWidth: 400, tag }),
       },
       textWidth,
     )
