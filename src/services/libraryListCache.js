@@ -26,9 +26,24 @@ export const putCachedList = (signature, {items, totalCount, blockedCount}) => {
   while (lists.size > MAX_LISTS) lists.delete(lists.keys().next().value)
 }
 
-// A title deleted from its page leaves every remembered list it was in.
+// Pages showing a list, such as a library kept alive under the title's page, hear of a title that
+// left it, so Back doesn't land on it.
+const listeners = new Set()
+export const onListItemGone = (fn) => {
+  listeners.add(fn)
+  return () => listeners.delete(fn)
+}
+
+// A title deleted or archived from its page leaves every remembered list it was in.
 export const forgetCachedListItem = (itemId) => {
   if (!itemId) return
+  listeners.forEach((fn) => {
+    try {
+      fn(itemId)
+    } catch (e) {
+      console.warn('[listCache] listener failed', e)
+    }
+  })
   lists.forEach((entry) => {
     const kept = entry.items.filter((item) => item.Id !== itemId)
     if (kept.length === entry.items.length) return

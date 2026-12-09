@@ -14,6 +14,7 @@ import { focusMs, slideMs } from '../../ui/components/library/motion.js'
 import { fitText, fontsReady, textWidth } from '../../ui/components/library/measure.js'
 import { goHome } from '../../ui/components/library/goHome.js'
 import { noteLibraryFilterKey } from '../../services/libraryFilterReset.js'
+import { onListItemGone } from '../../services/libraryListCache.js'
 import { openNativeInput, usesNativeKeyboard } from '../../ui/components/account/nativeInput.js'
 import { toCard } from '../../ui/models.js'
 import { displayFont, displaySpacing, fontFor, hasDisplayFace, uiFont } from '../../ui/text.js'
@@ -1445,12 +1446,28 @@ export default function Library(props) {
     )
   }
 
+  // A title deleted or archived from its page leaves the list (fork). The grid keeps focus by
+  // position, so Back lands on the title that took its place.
+  const dropItem = (id) => {
+    const keep = (it) => it.Id !== id
+    const before = my.items.length
+    my.items = my.items.filter(keep)
+    if (my.held) my.held = my.held.filter(keep)
+    if (my.items.length === before) return
+    my.blocked += before - my.items.length
+    redraw()
+  }
   let unsub = null
+  let unsubGone = null
   onMount(() => {
     unsub = userDataSync.subscribe(() => redraw())
+    unsubGone = onListItemGone(dropItem)
     setup()
   })
-  onCleanup(() => unsub && unsub())
+  onCleanup(() => {
+    if (unsub) unsub()
+    if (unsubGone) unsubGone()
+  })
   // When a photo page holds this library, this pages the folder in for its viewer and lands on the
   // photo the viewer closed on.
   if (props.ref) {
