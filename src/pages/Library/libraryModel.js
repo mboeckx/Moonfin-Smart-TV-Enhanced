@@ -225,9 +225,15 @@ const countLabel = (count) => (count > 0 ? String(count) : null)
 // The Sort & Filter dialog's rows. s holds what the screen knows: showAlphabet, canFolderView,
 // isFolderView, sortKeys, sortKey, ascending, filters, books, series, music, musicContent, video, onPlex,
 // serverTypes, facets, genreMode, openedGenre, genreLibraries, parentId, genreLibraryName, open (the expanded
-// section), facetLimit, facetQuery, hasFilters.
+// section), facetLimit, facetQuery, hasFilters, and part (fork): 'sort' for the sort orders alone, 'filter' for
+// everything else, or nothing for both, as in a music library, which has no Show button.
 export const sortPanelRows = (s) => {
   const rows = []
+  const sortOption = (key, i) => ({
+    kind: 'radio', id: `sort-option-${i}`, value: key, label: sortLabel(key, !!s.music), selected: s.sortKey === key,
+    arrow: s.sortKey === key ? (s.ascending ? 'lib_arrow_up' : 'lib_arrow_down') : '',
+  })
+  if (s.part === 'sort') return s.sortKeys.map(sortOption)
   const f = s.filters
   const supported = (options) => options.filter((o) => (!o.jellyfinOnly || s.serverTypes.indexOf('emby') < 0) && !(s.onPlex && o.plexless))
   const section = (key, label, summary, body) => {
@@ -259,10 +265,7 @@ export const sortPanelRows = (s) => {
 
   rows.push({ kind: 'check', id: 'filter-show-alphabet', label: $L('Show Alphabet'), checked: s.showAlphabet })
   if (s.canFolderView) rows.push({ kind: 'check', id: 'filter-folder-view', label: $L('Folder View'), checked: s.isFolderView })
-  section('sort', $L('Sort By'), sortLabel(s.sortKey, !!s.music), () => s.sortKeys.map((key, i) => ({
-    kind: 'radio', id: `sort-option-${i}`, value: key, label: sortLabel(key, !!s.music), selected: s.sortKey === key,
-    arrow: s.sortKey === key ? (s.ascending ? 'lib_arrow_up' : 'lib_arrow_down') : '',
-  })))
+  if (s.part !== 'filter') section('sort', $L('Sort By'), sortLabel(s.sortKey, !!s.music), () => s.sortKeys.map(sortOption))
   if (s.music) {
     section('music', $L('Show'), chosenLabel(MUSIC_CONTENT_TYPES, s.musicContent), () => MUSIC_CONTENT_TYPES.map((o) => ({
       kind: 'radio', id: `music-content-${o.key}`, value: o.key, label: $L(o.label), selected: s.musicContent === o.key,

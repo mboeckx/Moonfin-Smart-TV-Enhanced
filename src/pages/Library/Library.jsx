@@ -687,7 +687,7 @@ export default function Library(props) {
         ))))
         : await my.api.getQueryFilters(my.parentId, itemTypesFor(my.lib, group))
       my.facets = values
-      if (st.panel === 'sort') openPanel('sort', true)
+      if (st.panel === 'sort' || st.panel === 'filter') openPanel(st.panel, true)
     } catch (e) {
       my.facets = null
     }
@@ -1122,7 +1122,7 @@ export default function Library(props) {
     }
     if (id === 'show') {
       my.open = 'played'
-      return openPanel('sort', false, `filter-played-${my.filters.playedFilter}`)
+      return openPanel('filter', false, `filter-played-${my.filters.playedFilter}`)
     }
     if (c.kind === 'letter') return pickLetter(c.letter)
     if (c.kind === 'crumb') {
@@ -1155,13 +1155,16 @@ export default function Library(props) {
     }
     batch(() => {
       st.panel = which
-      st.panelNarrow = which !== 'sort'
-      st.panelTitle = which === 'sort' ? $L('Sort & Filter') : which === 'display' ? $L('Display') : $L('Group By')
+      st.panelNarrow = which !== 'sort' && which !== 'filter'
+      // Sort holds only the sort orders and Filter the rest (fork). A music library has no Show
+      // button, so its Sort holds both.
+      st.panelTitle = which === 'sort' ? (my.f.music ? $L('Sort & Filter') : $L('Sort By')) : which === 'filter' ? $L('Filter') : which === 'display' ? $L('Display') : $L('Group By')
       st.panelRows = rowsFor(which)
     })
     if (!refresh && panelRef) {
       panelRef.reset()
-      panelRef.select(focusId || (which === 'sort' ? 'filter-show-alphabet' : which === 'display' ? 'display-scroll-vertical' : `group-by-${f.groupBy}`))
+      const sortAt = `sort-option-${Math.max(0, f.sortKeys.indexOf(f.sortKey))}`
+      panelRef.select(focusId || (which === 'sort' ? (f.music ? 'filter-show-alphabet' : sortAt) : which === 'filter' ? 'filter-show-alphabet' : which === 'display' ? 'display-scroll-vertical' : `group-by-${f.groupBy}`))
       focusZone()
     }
   }
@@ -1184,6 +1187,7 @@ export default function Library(props) {
       genreMode: !!my.genre, openedGenre: my.musicGenre || null, genreLibraries: libs, parentId: my.parentId,
       genreLibraryName: (libs.find((l) => l.Id === my.parentId) || {}).Name || null,
       open: my.open, facetLimit: my.facetLimit, facetQuery: my.facetQuery, hasFilters: hasActiveFilters(my.filters),
+      part: f.music ? undefined : which,
     })
   }
   const refreshPanel = () => {

@@ -228,6 +228,8 @@ const layout = (s) => {
   out.infoY = s.info ? y + 3 : -1
   if (s.info) y += INFO_H
   const tools = [['home', 'lib_home'], ['sort', 'lib_sort']]
+  // Classic's filters sit behind a button of their own (fork), as Show holds them in the other styles.
+  if (s.show) tools.push(['show', 'lib_show'])
   if (s.group) tools.push(['group', 'lib_group'])
   if (s.shuffle) tools.push(['shuffle', 'lib_shuffle'])
   if (s.settings) tools.push(['settings', 'lib_settings'])
