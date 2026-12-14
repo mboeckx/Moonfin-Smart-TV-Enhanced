@@ -22,13 +22,13 @@ on:
       - 'archive-plugin-v[0-9]+.[0-9]+.[0-9]+*'
     paths:
       - 'server-plugin/**'
-      - 'scripts/build-jellyfin-plugin.js'
+      - 'scripts/build-jellyfin-plugin.cjs'
       - '.github/workflows/jellyfin-plugin.yml'
   pull_request:
     branches: [main]
     paths:
       - 'server-plugin/**'
-      - 'scripts/build-jellyfin-plugin.js'
+      - 'scripts/build-jellyfin-plugin.cjs'
       - '.github/workflows/jellyfin-plugin.yml'
 
 permissions:
@@ -98,7 +98,7 @@ jobs:
             args+=(--manifest repository/manifest.json \
               --source-url-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}")
           fi
-          node scripts/build-jellyfin-plugin.js "${args[@]}"
+          node scripts/build-jellyfin-plugin.cjs "${args[@]}"
 
       - uses: actions/upload-artifact@v6
         with:

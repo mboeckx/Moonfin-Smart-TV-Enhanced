@@ -96,7 +96,7 @@ Jellyfin shows.
 ## Releasing
 
 Every merge to `main` is released by the *Main Release* workflow: one release holding the Tizen
-app (Regular, Oblong and Legacy) and this plugin's zip. When `plugin.json` holds a version the
+app (Regular and Oblong) and this plugin's zip. When `plugin.json` holds a version the
 plugin repository doesn't list yet, the same run publishes it there, so servers using the
 repository are offered the update. To release a new plugin version, raise `version` and set
 `changelog` in `Jellyfin.Plugin.Archive/plugin.json` in the pull request; merging it does the rest.

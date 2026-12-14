@@ -1,6 +1,6 @@
 name: Main Release
 
-# Every change that lands on main becomes a release: the Tizen app (Regular, Oblong and Legacy)
+# Every change that lands on main becomes a release: the Tizen app (Regular and Oblong)
 # and the Archive plugin for Jellyfin, built from that commit.
 #
 # Each run makes a release of its own, tagged v<app version>-build.<run number>. GitHub doesn't
@@ -43,15 +43,24 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci --force
+        run: npm ci
 
-      - name: Build Tizen (Regular, Oblong, Legacy)
-        run: npm run build:tizen:all
+      # The same packages the Build workflow makes: Regular, and Oblong with the 1920x1080
+      # launcher icon. Each holds both the modern and the legacy (2016 to 2018) build.
+      - name: Build Tizen (Regular, Oblong)
+        run: |
+          npm run package:tizen -- --unsigned
+          version=$(node -p "require('./package.json').version")
+          mv "out/Moonfin_Tizen_Regular_v$version.wgt" "$RUNNER_TEMP/regular.wgt"
+          cp packaging/tizen/icon-oblong.png packaging/tizen/icon.png
+          node scripts/package.mjs tizen --unsigned
+          mv "out/Moonfin_Tizen_Regular_v$version.wgt" "out/Moonfin_Tizen_Oblong_v$version.wgt"
+          mv "$RUNNER_TEMP/regular.wgt" "out/Moonfin_Tizen_Regular_v$version.wgt"
 
       - uses: actions/upload-artifact@v6
         with:
           name: release-tizen
-          path: Moonfin_Tizen_*.wgt
+          path: out/Moonfin_Tizen_*.wgt
 
   plugin:
     name: Build Jellyfin plugin
@@ -107,7 +116,7 @@ jobs:
             args+=(--manifest repository/manifest.json \
               --source-url-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${REPOSITORY_TAG}")
           fi
-          node scripts/build-jellyfin-plugin.js "${args[@]}"
+          node scripts/build-jellyfin-plugin.cjs "${args[@]}"
           if [ "$PUBLISH" = "true" ]; then cp repository/manifest.json out/manifest.json; fi
 
       - uses: actions/upload-artifact@v6
@@ -134,7 +143,7 @@ jobs:
       - name: Write the release notes
         id: notes
         run: |
-          app_version="$(node -p "require('./packages/app/package.json').version")"
+          app_version="$(node -p "require('./package.json').version")"
           echo "tag=v${app_version}-build.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "title=Moonfin ${app_version} build ${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           {
@@ -142,7 +151,7 @@ jobs:
             echo
             git log -1 --format=%B
             echo
-            echo "**Tizen:** Regular for 2017 and newer sets, Oblong for sets with the oblong icon, Legacy for 2016 sets (Tizen 2.4). The packages are unsigned."
+            echo "**Tizen:** Regular, and Oblong for sets with the oblong icon. Each package runs on 2016 and newer sets. The packages are unsigned."
             echo
             echo "**Archive plugin for Jellyfin:** ${PLUGIN_VERSION}. Servers that add https://github.com/${GITHUB_REPOSITORY}/releases/download/${REPOSITORY_TAG}/manifest.json as a repository install and update it from there."
           } > notes.md
