@@ -7,7 +7,7 @@ import { registerHooks } from 'node:module'
 const stub = (src) => `data:text/javascript,${encodeURIComponent(src)}`
 const STUBS = {
   text: stub("export const cssShift = (s) => Math.round(0.0918 * s * 2) / 2; export const fontFor = () => 'roboto'; export const uiFont = () => 'roboto'"),
-  measure: stub('export const textWidth = (s, size) => String(s).length * size * 0.5; export const wrapLines = (s) => [String(s)]'),
+  measure: stub('export const textWidth = (s, size) => String(s).length * size * 0.5; export const wrapLines = (s) => [String(s)]; export const overviewBox = (s, size, width) => ({ canToggle: false, textW: width, lines: 1, width }); export const taglineBlock = () => ({ lines: [], h: 0, draw: () => 0 })'),
   i18n: stub("export default (s) => s; export const currentLocale = () => 'en'"),
   detailMarks: stub('export const drawAnimePills = () => ({ w: 0, h: 0 })'),
 }
@@ -40,6 +40,16 @@ assert.equal(ink(modern(true), 'title0'), CYAN)
 assert.equal(ink(modern(true), 'born'), os(0.7))
 assert.equal(ink(modern(false), 'title0'), CYAN)
 assert.equal(ink(modern(false, { ...t, accentTitles: true }), 'title0'), t.accent)
+
+// Modern's version badge follows the logo, or the title when there's none, and a long one stays inside the column.
+const versioned = (d) => modernHero({ left: 58, title: 'Film', meta: [], techChips: [], ratings: [], ratingStyle: {}, tagline: '', overview: '', version: "Director's Cut", ...d }, t)
+const badge = (d) => versioned(d).rects.find((r) => r.k === 'ver')
+assert.equal(badge({}).x, 58 + 4 * 26 + 23)
+assert.equal(badge({ logo: { url: 'l', w: 300, h: 100 } }).x, 58 + 300 + 23)
+assert.equal(badge({ version: '' }), undefined)
+assert.equal(badge({ logo: { url: 'l', w: 0, h: 100 } }), undefined)
+const long = badge({ version: 'x'.repeat(400) })
+assert.ok(long.x + long.w <= 1920 - 58)
 
 // Spotlight: the same for its person row.
 const spot = layoutSpotlightHero({ x0: 58, y0: 135, W: 1000, person: true, avatar: '', born: '1970', ringColor: t.focus, title: 'Jane Doe', meta: [], seerrPills: [], techChips: [], ratings: [], ratingStyle: {}, overview: '' }, t)

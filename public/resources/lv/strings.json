@@ -67,7 +67,7 @@
     "Backdrops": "Fona attēli",
     "Background Backdrops": "Fona foni",
     "Background Color": "Fona krāsa",
-    "Banner": "Reklāmkarogs",
+    "Media bar style": "Reklāmkarogs",
     "Behavior": "Uzvedība",
     "Biography": "Biogrāfija",
     "Bitrate": "Bitu pārraides ātrums",
@@ -547,7 +547,7 @@
     "Show Genres Button": "Poga Rādīt žanrus",
     "Show Genres rows in Home Sections.": "Rādīt Žanru rindas sākuma sadaļās.",
     "Show Less": "Rādīt mazāk",
-    "Show Libraries in Toolbar": "Rādīt bibliotēkas rīkjoslā",
+    "Show Libraries Button": "Rādīt bibliotēkas rīkjoslā",
     "Show MDBList and TMDB ratings": "Rādīt MDBList un TMDB vērtējumus",
     "Show Media Details": "Rādīt multivides informāciju",
     "Show More": "Rādīt vairāk",
@@ -1034,5 +1034,10 @@
     "This theme couldn't be loaded.": "Šo tēmu neizdevās ielādēt.",
     "Syncing playback to {groupName}": "Notiek atskaņošanas sinhronizēšana ar {groupName}",
     "SyncPlay Group": "SyncPlay grupa",
-    "Options": "Opcijas"
+    "Options": "Opcijas",
+    "Replay": "Atskaņot no jauna",
+    "Born {date}": "Dzimis {date}",
+    "Died {date}": "Miris {date}",
+    "Age {age}": "Vecums {age}",
+    "Track {number}": "Izsekot {number}"
 }

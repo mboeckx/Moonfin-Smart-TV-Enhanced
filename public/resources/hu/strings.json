@@ -111,7 +111,7 @@
     "Background Color": "Háttérszín",
     "Background Opacity": "Háttér átlátszatlansága",
     "Balanced": "Kiegyensúlyozott",
-    "Banner": "Bannerkép",
+    "Media bar style": "Bannerkép",
     "Behavior": "Viselkedés",
     "Below bar, center": "A csúszka alatt, középen",
     "Below bar, left": "A csúszka alatt, balra",
@@ -814,7 +814,7 @@
     "Show Genres Button": "Műfajok gomb megjelenítése",
     "Show Genres rows in Home Sections.": "A műfajok sorainak megjelenítése a kezdőképernyő szakaszaiban.",
     "Show Less": "Kevesebb megjelenítése",
-    "Show Libraries in Toolbar": "Könyvtárak megjelenítése az eszköztáron",
+    "Show Libraries Button": "Könyvtárak megjelenítése az eszköztáron",
     "Show MDBList and TMDB ratings": "MDBList és TMDB értékelések megjelenítése",
     "Show More": "Több megjelenítése",
     "Show Playlist rows in Home Sections.": "Lejátszási listák sorainak megjelenítése a kezdőképernyő szakaszaiban.",
@@ -1597,5 +1597,10 @@
     "Syncing playback to {groupName}": "Lejátszás szinkronizálása a(z) {groupName} csoporttal",
     "SyncPlay Group": "SyncPlay-csoport",
     "Options": "Opciók",
-    "IMDb List": "IMDB-lista"
+    "IMDb List": "IMDB-lista",
+    "Replay": "Újrajátszás",
+    "Born {date}": "Született: {date}",
+    "Died {date}": "Elhunyt: {date}",
+    "Age {age}": "Életkor: {age}",
+    "Track {number}": "{number}. szám"
 }

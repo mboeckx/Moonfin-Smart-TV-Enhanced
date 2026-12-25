@@ -1,5 +1,5 @@
 import seerrApi from '../../services/seerrApi';
-import {MEDIA_STATUS} from '../../utils/seerrStatus';
+import {MEDIA_STATUS, hiddenSeerrItem} from '../../utils/seerrStatus';
 import {isKidsMode} from '../../utils/kidsMode';
 
 export const providerId = (item, name) => {
@@ -48,7 +48,7 @@ const resolveCollectionTmdbId = async (boxSet, members = []) => {
 export const collectionFits = ({overlap, movieCount}) =>
 	overlap > 0 && (movieCount < 2 || overlap >= 2) && overlap * 2 >= movieCount;
 
-const makeMissingCollectionItem = (part) => {
+export const makeMissingCollectionItem = (part) => {
 	const releaseDate = part.releaseDate || part.release_date || '';
 	const year = parseInt(String(releaseDate).slice(0, 4), 10) || undefined;
 	const poster = part.posterPath || part.poster_path;
@@ -103,7 +103,7 @@ export const fetchMissingCollectionItems = async ({boxSet, members = [], setting
 		const missingParts = parts.filter((part) =>
 			!libraryTmdbIds.has(String(part.id)) &&
 			!libraryTitles.has((part.title || part.name)?.trim().toLowerCase()) &&
-			part.mediaInfo?.status !== MEDIA_STATUS.BLOCKLISTED
+			!hiddenSeerrItem(part)
 		);
 
 		return missingParts.map(makeMissingCollectionItem);

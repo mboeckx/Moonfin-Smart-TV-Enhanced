@@ -13,13 +13,13 @@ import { getBlockedRatings, setBlockedRatings } from '../../../services/parental
 import { checkForUpdatesDetailed } from '../../../services/versionChecker.js'
 import { api, getApiKey, getServerType, getServerUrl, getUserId } from '../../../services/jellyfinApi.js'
 import { defaultSettings } from '../../../context/defaultSettings.js'
-import { builtInFocusColor, getAvailableThemes, isBuiltInThemeId, isStoreThemeId, registerStoreTheme, removeStoreTheme } from '../../../theme/themeRegistry.js'
-import { parseThemeSpec } from '../../../theme/themeSpec.js'
+import { builtInFocusColor, getAvailableThemes, isBuiltInThemeId, isStoreThemeId, resolveThemeById } from '../../../theme/themeRegistry.js'
+import { parseExternalTheme } from '../../../theme/externalTheme.js'
 import { fetchThemeStoreCatalog, fetchThemeJson } from '../../../services/themeStoreApi.js'
-import { clearAllStorage, getFromStorage, saveToStorage } from '../../../services/storage.js'
+import { clearAllStorage } from '../../../services/storage.js'
 import { ratingIsRanked, sortRatingsBySeverity } from '../../../utils/parentalFilter.js'
 import { formatPlaybackTimeSlot } from '../../../utils/playbackTimeLabels.js'
-import { kidsModeNeedsPin } from '../../../utils/kidsMode.js'
+import { kidsGrownUpNames, kidsGrownUpTitles, kidsModeNeedsPin } from '../../../utils/kidsMode.js'
 import { drawQrCode } from '../../../utils/qrCanvas.js'
 import { getRommAccount, startRommLink, unlinkRomm } from '../../../services/gamesApi.js'
 import { forgetPlexMoonbase, getPlexMoonbaseAddress, normalizeMoonbaseAddress, setPlexMoonbaseAddress } from '../../../services/plexMoonbase.js'
@@ -28,8 +28,9 @@ import { KIDS_PIN, clearedLockout, hashPin, isPinShaped, lockoutRemaining, pinMa
 import { PIN_ACCEPTED, dropSignInPin, refreshSignInPin, signInPinChanges, signInPinFor, signInPinMessage, storeSignInPin, verifySignInPin } from '../../../utils/signInPin.js'
 import { buttonsBlock, inputBlock, spinnerBlock, cancelSave } from '../../../ui/components/settings/blocks.js'
 import { BORDER_REST as REST, dp, lineCount, over, textWidth } from '../../../ui/components/settings/look.js'
-import { lc, previewTheme } from '../../../ui/theme.js'
-import { applyThemeLayout, hasLayoutSnapshot, layoutSnapshotsLoaded, loadLayoutSnapshots, restoreThemeLayout, themeLayoutChanges } from '../../../state/themeLayout.js'
+import { activeThemeId, deleteStoreTheme, lc, previewTheme, saveStoreTheme } from '../../../ui/theme.js'
+import { applyThemeLayout, declineThemeLayout, hasLayoutSnapshot, layoutSnapshotsLoaded, loadLayoutSnapshots, restoreThemeLayout, themeLayoutChanges } from '../../../state/themeLayout.js'
+import { MEDIA_BAR_SWITCH, SWITCH, themeHasTree, themeTreeChanges } from '../../../state/themeTrees.js'
 import { SETTINGS_SCHEMA, resolve } from '../settingsSchema.js'
 import { COLUMN_W } from '../../../ui/components/settings/layoutRows.js'
 import { navEntry } from '../schemaEntries.js'
@@ -806,17 +807,20 @@ SCREENS.kidsModeSet = {
 
 SCREENS.kidsModeExit = {
   title: () => $L('Exit Kids Mode'),
-  entries: (page, view) =>
-    pinScreen(page, view, 'kids', $L('Exit Kids Mode'), $L('Enter your PIN to restore the full app'), $L('Unlock'), (pg) => {
+  entries: (page, view) => {
+    if (!kidsModeNeedsPin(settings.all())) {
+      return [{ type: 'text', k: 'kids-no-pin', text: $L("There's no Kids Mode PIN on this device, so Kids Mode stays on. Clearing the app's data turns it off.") }]
+    }
+    return pinScreen(page, view, 'kids', $L('Exit Kids Mode'), $L('Enter your PIN to restore the full app'), $L('Unlock'), (pg) => {
       const s = settings.all()
-      const waiting = kidsModeNeedsPin(s) ? lockoutRemaining(s, KIDS_PIN) : 0
+      const waiting = lockoutRemaining(s, KIDS_PIN)
       if (waiting > 0) {
         view.pin = ''
         view.error = tooManyAttempts(waiting)
         pg.refresh()
         return
       }
-      if (kidsModeNeedsPin(s) && !pinMatches(view.pin || '', { hash: s.kidsPinHash })) {
+      if (!pinMatches(view.pin || '', { hash: s.kidsPinHash })) {
         const { wait, changes } = registerFailedAttempt(s, KIDS_PIN)
         settings.update(changes)
         view.pin = ''
@@ -826,7 +830,68 @@ SCREENS.kidsModeExit = {
       }
       settings.update({ kidsModeEnabled: false, kidsPinHash: '', ...clearedLockout(KIDS_PIN) })
       pg.resetStack()
-    }),
+    })
+  },
+}
+
+const askedNames = () => kidsGrownUpNames(kidsGrownUpTitles(settings.get('kidsModeGrownUps')), $L('{first} or {last}'))
+
+// The child asks this account's grown-ups to turn Kids Mode off, and the screen waits on the answer.
+// A yes turns it off and clears the PIN, the same as typing it.
+const askGrownUps = (page, view) => {
+  const ask = view.ask
+  const show = (state) => {
+    ask.state = state
+    if (state.status === 'approved') {
+      page.$clearInterval(ask.timer)
+      if (ask.left) return
+      settings.update({ kidsModeEnabled: false, kidsPinHash: '', ...clearedLockout(KIDS_PIN) })
+      page.resetStack()
+      page.showToast($L('{title} said yes').replace('{title}', () => state.answeredBy || askedNames()))
+      return
+    }
+    if (state.status !== 'pending') page.$clearInterval(ask.timer)
+    if (!ask.left) page.refresh()
+  }
+  seerrApi
+    .openKidsAsk(getServerUrl(), getApiKey(), sync.activeSyncProfile(settings.get('syncProfile')))
+    .then((state) => {
+      show(state)
+      if (state.status !== 'pending' || !state.id || ask.left) return
+      ask.timer = page.$setInterval(() => {
+        // A missed check just waits for the next one.
+        seerrApi.getKidsAsk(getServerUrl(), getApiKey(), state.id).then((next) => ask.state && ask.state.status === 'pending' && show(next), () => {})
+      }, 3000)
+    })
+    .catch(() => {
+      ask.failed = true
+      if (!ask.left) page.refresh()
+    })
+}
+
+SCREENS.kidsAsk = {
+  title: () => $L('Ask {names}').replace('{names}', askedNames),
+  entries: (page, view) => {
+    if (!view.ask) {
+      view.ask = { state: null, failed: false, left: false, timer: 0 }
+      askGrownUps(page, view)
+    }
+    const { state, failed } = view.ask
+    const waiting = !failed && (!state || state.status === 'pending')
+    const text = failed
+      ? $L("The message didn't go through. Try again.")
+      : waiting
+        ? $L('Waiting for {names} to answer').replace('{names}', askedNames)
+        : state.status === 'denied'
+          ? $L('{title} said not now').replace('{title}', () => state.answeredBy || askedNames())
+          : $L('Nobody answered. You can ask again later.')
+    return waiting ? [{ type: 'text', k: 'kids-ask', text }, spinnerBlock('kids-ask-spin')] : [{ type: 'text', k: 'kids-ask', text }]
+  },
+  leave: (page, view) => {
+    if (!view.ask) return
+    view.ask.left = true
+    page.$clearInterval(view.ask.timer)
+  },
 }
 
 // Read off the items, since Jellyfin 12 answers the filters route with an empty rating list.
@@ -1097,11 +1162,26 @@ const settingLabel = (key, ctx) => {
 const pickTheme = (page, id) => {
   const spec = getAvailableThemes()[id]
   if (!spec) return
+  // Taken before the pick, so a theme whose trees differ is asked about even with the switch on.
+  const inUse = resolveThemeById(activeThemeId(settings.all()))
   selectThemeById(id)
-  const changes = themeLayoutChanges(spec.layout, settings.all())
-  if (!changes || !page.openConfirm) return
+  const changes = themeLayoutChanges(spec.layout, settings.all()) || {}
+  const layoutKeys = Object.keys(changes)
+  // The switches that are on and would draw the new theme's trees, which Keep mine turns off.
+  const declined = []
+  // The theme's own screen layouts are offered while a switch is off or draws other trees, and the answer stays on this TV
+  const offer = (key, screens) => {
+    const on = settings.get(key) === true
+    const labels = screens.filter(([screen]) => on ? themeTreeChanges(inUse, spec, screen) : themeHasTree(spec, screen)).map(([, label]) => label)
+    if (!labels.length) return []
+    changes[key] = true
+    if (on) declined.push(key)
+    return labels
+  }
+  const screens = offer(SWITCH, [['details', $L('Details Page Layout')], ['person', $L('Person Page Layout')]]).concat(offer(MEDIA_BAR_SWITCH, [['mediaBar', $L('Media Bar Layout')]]))
+  if (!Object.keys(changes).length || !page.openConfirm) return
   const after = { ...page.ctx, settings: { ...settings.all(), ...changes } }
-  const list = Object.keys(changes).map((key) => settingLabel(key, after)).join(', ')
+  const list = layoutKeys.map((key) => settingLabel(key, after)).concat(screens).join(', ')
   page.openConfirm({
     title: $L('{name} has its own layout').replace('{name}', () => spec.displayName),
     message: $L('Use its layout on this device too? It changes: {list}.').replace('{list}', () => list),
@@ -1109,6 +1189,7 @@ const pickTheme = (page, id) => {
     cancel: $L('Keep mine'),
     safe: true,
     onConfirm: () => applyThemeLayout(changes).then(() => page.refresh()),
+    onCancel: declined.length ? () => declineThemeLayout(declined).then(() => page.refresh()) : undefined,
   })
 }
 
@@ -1131,24 +1212,6 @@ const previewThenAsk = (page, spec, sid, keep) => {
     },
     onCancel: () => previewTheme(null),
   })
-}
-
-// A Theme Store theme is kept as its raw JSON, so it goes through parseThemeSpec again on the next launch.
-const saveStoreTheme = async (raw) => {
-  const spec = parseThemeSpec(raw)
-  registerStoreTheme(spec)
-  const existing = (await getFromStorage('storeThemes')) || {}
-  existing[spec.id] = raw
-  await saveToStorage('storeThemes', existing)
-  return spec
-}
-
-const deleteStoreTheme = async (id) => {
-  removeStoreTheme(id)
-  const existing = (await getFromStorage('storeThemes')) || {}
-  delete existing[id]
-  await saveToStorage('storeThemes', existing)
-  if (settings.get('customThemeId') === id) selectThemeById(isBuiltInThemeId(settings.get('visualTheme')) ? settings.get('visualTheme') : 'moonfin')
 }
 
 // The theme cards, 4px apart: a name with a tick when it's picked or saved, a line under it, then
@@ -1184,7 +1247,8 @@ const stripeShader = (four, under) => {
   const solid = (argb) => parseInt(over(lc(argb || '#FF000000'), under).slice(1, 7) + 'ff', 16) >>> 0
   return { type: 'linearGradient', angle: ((90 + 180) * Math.PI) / 180, colors: four.map(solid), stops: [0, 1 / 3, 2 / 3, 1] }
 }
-const themeStops = (theme) => [theme.colors.background, theme.colors.surface, theme.colors.accent, theme.colors.rangeProgress]
+// Matches the Store swatch, so a theme looks the same before and after saving.
+const themeStops = (theme) => [theme.colors.background, theme.colors.surface, theme.colors.accent, theme.borders.focusBorder.color]
 // A Theme Store entry's swatch from index-v2.json, which a valid color in each slot needs.
 const swatchStops = (swatch) => {
   const four = swatch ? [swatch.background, swatch.surface, swatch.accent, swatch.focus] : []
@@ -1274,7 +1338,7 @@ const previewStoreTheme = async (page, entry) => {
   try {
     raw = await fetchStoreTheme(st, entry)
     try {
-      spec = parseThemeSpec(raw)
+      spec = parseExternalTheme(raw)
     } catch (e) {
       st.failed[entry.id] = 'invalid'
       throw e

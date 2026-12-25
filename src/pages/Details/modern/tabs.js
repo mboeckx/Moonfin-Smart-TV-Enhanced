@@ -15,12 +15,15 @@ import { getServerUrl } from '../../../services/jellyfinApi.js'
 
 // An item from another server draws its art from there.
 const srv = (x) => (x && x._serverUrl) || getServerUrl()
-import { castPhotoUrl, hidesMediaDescription } from '../detailsMedia.js'
+import { castPhotoUrl, hidesMediaDescription, seriesThumbUrl } from '../detailsMedia.js'
 import { splitAdditionalParts } from '../extraCategories.js'
 import { sortLabel } from '../nouveau/nouveauCollectionSort.js'
+import { groupEpisodesBySeason, seasonLabel } from '../nouveau/nouveauSeasons.js'
 import { collectionPlaylistItems } from '../collectionPlaylist.js'
 import { captionHeight } from './caption.js'
 import { gridColumns } from './grid.js'
+import { ROW_GAP, ROW_TITLE_GAP } from '../rowSpacing.js'
+import { episodeNumberText } from '../../../utils/episodeLabel.js'
 
 // Cards sit 24px apart across a row, as on Home, and rows 30px apart.
 const GRID_GAP_X = 24
@@ -37,10 +40,17 @@ export const tabsFor = (d) => {
   const showsDetails = d.showsSection('mediaInfo') && (t === 'Book' || (d.supportsMediaSourceSelection && d.mediaSource && d.mediaSource.MediaStreams && d.mediaSource.MediaStreams.length))
   const collectionLabel = d.collectionSections.length > 1 ? $L('Collections') : d.collectionSections[0] && d.collectionSections[0].name
   if (t === 'Series' && d.seasons.length) list.push({ id: 'seasons', label: $L('Seasons') })
+  if (t === 'Series' && d.seriesEpisodes && d.seriesEpisodes.length) list.push({ id: 'seriesEpisodes', label: $L('Episodes') })
   if (listsEpisodes && d.episodes.length) list.push({ id: 'episodes', label: $L('Episodes') })
   if (t === 'Person') {
     if (d.personMovies.length) list.push({ id: 'movies', label: $L('Movies') })
     if (d.personSeries.length) list.push({ id: 'series', label: $L('TV Shows') })
+    if (d.personGuests.length) list.push({ id: 'guestAppearances', label: $L('Guest Appearances') })
+    if (d.personMusicVideos.length) list.push({ id: 'musicVideos', label: $L('Music Videos') })
+    if (d.seerrAppearances.length) list.push({ id: 'seerrAppearances', label: $L('Appearances (Seerr)') })
+    if (d.seerrCrewCredits.length) list.push({ id: 'seerrCrew', label: $L('Crew Contributions (Seerr)') })
+    // A person with none of those, like one billed on a show some other way, still has their titles.
+    if (!list.length && d.personAppearances.length) list.push({ id: 'appearances', label: $L('Appearances') })
   }
   if ((t === 'MusicAlbum' && d.albumTracks.length) || t === 'Playlist') list.push({ id: 'tracks', label: $L('Tracks') })
   if (t === 'MusicArtist' && d.artistAlbums.length) list.push({ id: 'albums', label: $L('Albums') })
@@ -55,7 +65,8 @@ export const tabsFor = (d) => {
   if (others.length) list.push({ id: 'extras', label: $L('Extras') })
   if (showsDetails && !d.bookSeriesItem) list.push({ id: 'details', label: $L('Details') })
   if (d.collectionSections.length) list.push({ id: 'collection', label: collectionLabel })
-  if (d.similar.length) list.push({ id: 'similar', label: $L('More Like This') })
+  // A person's similar list is their own titles, which their tabs above already show
+  if (d.similar.length && t !== 'Person') list.push({ id: 'similar', label: $L('More Like This') })
   if (d.reviews.length) list.push({ id: 'reviews', label: $L('Reviews') })
   if (d.seerr.hasTabContent) list.push({ id: 'seerr', label: d.seerr.displayName })
   return list
@@ -79,10 +90,7 @@ const flow = (cells, width, cellW, top, heightOf, cols = 0) => {
 }
 
 const centeredLines = (str, size, weight, boxW, maxLines, lh) => {
-  let lines = []
-  String(str || '').split('\n').forEach((para) => {
-    lines = lines.concat(wrapLines(para, size, weight, boxW))
-  })
+  let lines = wrapLines(String(str || ''), size, weight, boxW, maxLines ? maxLines + 1 : 0)
   if (maxLines && lines.length > maxLines) {
     lines = lines.slice(0, maxLines)
     let last = lines[maxLines - 1]
@@ -109,9 +117,10 @@ const peopleCells = (people) => people.map((p, i) => {
   return { k: `p${i}-${p.Id || p.Name}`, kind: 'person', idx: i, w: 160, h, photo: castPhotoUrl(p, srv(p), 300) || '', name, role, roleY: 150 + name.length * 33 + 10, item: p }
 })
 
-const chapterCells = (item) => (item.Chapters || []).map((ch, i) => {
+const STILL = { maxWidth: 400, quality: 80 }
+const chapterCells = (item, seriesArt) => (item.Chapters || []).map((ch, i) => {
   const name = ch.Name || `${$L('Chapter')} ${i + 1}`
-  const thumb = ch.ImageTag ? getImageUrl(srv(item), item.Id, `Chapter/${i}`, { maxWidth: 400, tag: ch.ImageTag }) : ''
+  const thumb = seriesArt || (ch.ImageTag ? getImageUrl(srv(item), item.Id, `Chapter/${i}`, { maxWidth: 400, tag: ch.ImageTag }) : '')
   const time = formatPlaybackDuration((ch.StartPositionTicks || 0) / 10000000)
   return {
     k: `ch${i}`, kind: 'chapter', idx: i, w: 300, h: 168.75 + 8 + 33, thumb, name, nameFont: fontFor(name), time, timeW: 16 + textWidth(time, 18),
@@ -144,10 +153,10 @@ const episodeCells = (episodes, current, s, width, animeSeries) => {
   const bodyW = rowW - 24 - 260 - 24
   let y = 0
   return episodes.map((ep, i) => {
-    const name = episodeCardTitle(ep.Name, ep.IndexNumber)
+    const name = episodeCardTitle(ep.Name, ep.IndexNumber != null ? episodeNumberText(ep) : null)
     const runtime = ep.RunTimeTicks ? formatDuration(ep.RunTimeTicks) : ''
     const overview = ep.Overview && !hidesMediaDescription(ep, s) ? ep.Overview : ''
-    const ovLines = overview ? Math.min(2, wrapLines(overview, 20, 'regular', bodyW).length) : 0
+    const ovLines = overview ? wrapLines(overview, 20, 'regular', bodyW, 2).length : 0
     // The anime marker pills sit between the runtime and the overview and take their 8px gap even
     // when there are none. They're the large size: 19px at 1.5 with 3px and a 1px border above and below.
     const pills = markerPills(markerForEpisode(animeSeries, ep.Id), null, false, true)
@@ -162,11 +171,13 @@ const episodeCells = (episodes, current, s, width, animeSeries) => {
     bodyH += 8 + pillsH
     if (ovLines) bodyH += 8 + ovLines * 28
     // The still's own shape sets the row's height when it's taller than the text beside it.
-    const thumbH = Math.max(bodyH, ep.ImageTags && ep.ImageTags.Primary ? 260 / (ep.PrimaryImageAspectRatio || 16 / 9) : 0)
+    const seriesArt = s.detailUseSeriesThumbnails ? seriesThumbUrl(srv(ep), ep, STILL) : null
+    const own = ep.ImageTags && ep.ImageTags.Primary ? getImageUrl(srv(ep), ep.Id, 'Primary', STILL) : ''
+    const thumbH = Math.max(bodyH, seriesArt || own ? 260 / ((!seriesArt && ep.PrimaryImageAspectRatio) || 16 / 9) : 0)
     const h = 24 + thumbH
     const cell = {
       k: `e${i}-${ep.Id}`, kind: 'episode', idx: i, x: 0, y, w: rowW, h, row: i, thumbH,
-      thumb: ep.ImageTags && ep.ImageTags.Primary ? getImageUrl(srv(ep), ep.Id, 'Primary', { maxWidth: 400, quality: 80 }) : '',
+      thumb: seriesArt || own,
       name, nameFont: fontFor(name, 'bold'), runtime, overview, overviewFont: fontFor(overview), bodyW,
       ovY: 12 + 6 + 33 + (runtime ? 8 + 33 : 0) + 8 + pillsH + 8, ovLines, pills, incomplete: Boolean(incompleteRecordingFor(ep.Id)),
       incompleteX: 296 + (runtime ? textWidth(runtime, 20) + 10 : 0), incompleteY: runtime ? 12 + 6 + 33 + 8 + 5 : 12 + 6 + 5, pillsY: 12 + 6 + 33 + (runtime ? 8 + 33 : 0) + 8,
@@ -178,15 +189,20 @@ const episodeCells = (episodes, current, s, width, animeSeries) => {
   })
 }
 
-const trackCells = (tracks, { numbered, label }) => {
+// A track's own artists get a column when they aren't the album's artist, as on a compilation or a playlist.
+const ARTIST_X = 560
+const trackCells = (tracks, { numbered, label, albumArtist = '' }) => {
   let y = 0
   return tracks.map((tr, i) => {
     const title = label ? label(tr) : tr.Name || ''
     const duration = tr.RunTimeTicks ? formatDuration(tr.RunTimeTicks) : ''
     const index = String(numbered ? i + 1 : tr.IndexNumber || i + 1)
+    const own = (tr.Artists && tr.Artists.length ? tr.Artists.join(', ') : tr.AlbumArtist) || ''
+    const artist = own !== albumArtist ? own : ''
     const cell = {
       k: `t${i}-${tr.PlaylistItemId || tr.Id}`, kind: 'track', idx: i, x: 0, y, w: 900, h: 14 + 33 + 14, row: i,
       index, title, titleFont: fontFor(title), duration, durationX: 900 - 20 - textWidth(duration, 20), item: tr,
+      artist, artistFont: fontFor(artist), artistX: ARTIST_X,
     }
     y += cell.h + 4
     return cell
@@ -225,8 +241,43 @@ export const layoutTab = (id, d) => {
       put(cells, cells.length ? cells[cells.length - 1].y + cells[cells.length - 1].h : 0)
       break
     }
+    case 'seriesEpisodes': {
+      // A show's episodes under a heading per season, which opens and closes it. Next up's season
+      // starts open, or else the first.
+      out.kind = 'list'
+      const groups = groupEpisodesBySeason(d.seriesEpisodes)
+      const first = d.nextUp && groups.has(d.nextUp.ParentIndexNumber) ? d.nextUp.ParentIndexNumber : groups.keys().next().value
+      const open = d.openSeasons || [first]
+      const cells = []
+      let y = 0
+      groups.forEach((eps, n) => {
+        const label = seasonLabel(n)
+        const shown = open.indexOf(n) >= 0
+        cells.push({
+          k: `sh${n}`, kind: 'season', idx: cells.length, row: cells.length, x: 0, y, w: Math.min(1600, width), h: 49, season: n, open: shown,
+          label, font: fontFor(label, 'bold'), count: `(${eps.length})`, countX: 44 + textWidth(label, 22, 'bold') + 10,
+        })
+        y += 49 + 6
+        if (!shown) return
+        const rows = episodeCells(eps, d.nextUp, d.settings, width - 18, d.animeSeries)
+        rows.forEach((c) => {
+          c.idx = c.row = cells.length
+          c.x = 18
+          c.y += y
+          cells.push(c)
+        })
+        if (rows.length) y = rows[rows.length - 1].y + rows[rows.length - 1].h + 12
+      })
+      put(cells, y)
+      break
+    }
     case 'movies': return (put(...Object.values(grid(d.personMovies, 'portrait'))), out)
     case 'series': return (put(...Object.values(grid(d.personSeries, 'portrait'))), out)
+    case 'guestAppearances': return (put(...Object.values(grid(d.personGuests, 'landscape'))), out)
+    case 'musicVideos': return (put(...Object.values(grid(d.personMusicVideos, 'portrait'))), out)
+    case 'appearances': return (put(...Object.values(grid(d.personAppearances, 'portrait'))), out)
+    case 'seerrAppearances': return (put(...Object.values(grid(d.seerrAppearances, 'portrait'))), out)
+    case 'seerrCrew': return (put(...Object.values(grid(d.seerrCrewCredits, 'portrait'))), out)
     case 'albums': return (put(...Object.values(grid(d.artistAlbums, 'square'))), out)
     case 'items': return (put(...Object.values(grid(d.collectionItems, 'portrait'))), out)
     case 'similar': return (put(...Object.values(grid(d.similar, 'portrait'))), out)
@@ -239,14 +290,14 @@ export const layoutTab = (id, d) => {
       const cells = []
       d.collectionSections.forEach((section, si) => {
         out.headings.push({ k: `h${si}`, x: 0, y: top, text: section.name, font: fontFor(section.name, 'bold') })
-        const g = grid(section.items, 'portrait', top + 29 + 12, idx, rowBase)
+        const g = grid(section.items, 'portrait', top + 29 + ROW_TITLE_GAP, idx, rowBase)
         g.cells.forEach((c) => (c.section = si))
         cells.push(...g.cells)
         idx += g.cells.length
         rowBase = (g.cells.length ? g.cells[g.cells.length - 1].row : rowBase) + 1
-        top = g.bottom + 32
+        top = g.bottom + ROW_GAP
       })
-      put(cells, top - 32)
+      put(cells, top - ROW_GAP)
       break
     }
     case 'cast':
@@ -256,7 +307,7 @@ export const layoutTab = (id, d) => {
       break
     }
     case 'chapters': {
-      const cells = chapterCells(d.item)
+      const cells = chapterCells(d.item, d.settings.detailUseSeriesThumbnails && seriesThumbUrl(srv(d.item), d.item, STILL))
       put(cells, flow(cells, width, 300, 0, (c) => c.h))
       break
     }
@@ -279,7 +330,8 @@ export const layoutTab = (id, d) => {
     }
     case 'tracks': {
       out.kind = 'list'
-      const cells = trackCells(d.tracks, { numbered: d.item.Type === 'Playlist' })
+      const albumArtist = d.item.Type === 'MusicAlbum' ? d.item.AlbumArtist || (d.item.AlbumArtists && d.item.AlbumArtists[0] && d.item.AlbumArtists[0].Name) || '' : ''
+      const cells = trackCells(d.tracks, { numbered: d.item.Type === 'Playlist', albumArtist })
       const bar = d.playlistBar
       if (!bar) {
         put(cells, cells.length ? cells[cells.length - 1].y + cells[cells.length - 1].h : 0)

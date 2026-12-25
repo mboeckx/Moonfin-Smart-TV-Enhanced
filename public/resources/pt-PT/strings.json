@@ -541,7 +541,7 @@
     "Show Genres Button": "Mostrar botão Géneros",
     "Show Genres rows in Home Sections.": "Mostrar secções de géneros na página inicial.",
     "Show Less": "Mostrar menos",
-    "Show Libraries in Toolbar": "Mostrar bibliotecas na barra de ferramentas",
+    "Show Libraries Button": "Mostrar bibliotecas na barra de ferramentas",
     "Show MDBList and TMDB ratings": "Mostrar classificações MDBList e TMDB",
     "Show Media Details": "Mostrar detalhes do conteúdo",
     "Show More": "Mostrar mais",
@@ -687,7 +687,7 @@
     "{time} remaining": "Falta {time}",
     "4K": "4K",
     "Auto": "Automático",
-    "Banner": "Banner",
+    "Media bar style": "Banner",
     "Cache": "Cache",
     "24-Hour Clock": "Relógio de 24 horas",
     "Account": "Conta",
@@ -2462,5 +2462,10 @@
     "This theme couldn't be loaded.": "Não foi possível carregar este tema.",
     "Syncing playback to {groupName}": "A sincronizar a reprodução com {groupName}",
     "SyncPlay Group": "Grupo SyncPlay",
-    "Options": "Opções"
+    "Options": "Opções",
+    "Replay": "Reproduzir novamente",
+    "Born {date}": "Nasceu em {date}",
+    "Died {date}": "Morreu em {date}",
+    "Age {age}": "Idade: {age}",
+    "Track {number}": "Faixa {number}"
 }

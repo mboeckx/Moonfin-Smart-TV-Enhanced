@@ -1,6 +1,6 @@
 import * as jellyfinApi from './jellyfinApi';
 import {getDeviceProfile, getDeviceCapabilities} from './deviceProfile';
-import {getPlayMethod, getMimeType, isAudioStreamPlayable, canRenderEmbeddedPgsInBand, rendersSubtitleInHost} from './video';
+import {getPlayMethod, getMimeType, isAudioStreamPlayable, isVideoAudioPlayable, canRenderEmbeddedPgsInBand, rendersSubtitleInHost} from './video';
 import {getFromStorage} from './storage';
 import {siloServerKey} from './siloSession';
 import {selectCompatibleAlternateAudio} from '../utils/alternateAudio';
@@ -8,7 +8,7 @@ import {serverLogger} from './serverLogger';
 import {TEXT_SUBTITLE_CODECS, isAssSubtitleCodec, isPgsSubtitleCodec, isBurnInSubtitleCodec, isInBandSubtitleTrack, isEmbedDeliveredText, isMatroskaContainer} from '../utils/subtitleCodecs';
 import {applyProfileTuning, preferMpegTsHlsForLive, transcodesAudioCodec} from '../utils/deviceProfileTuning';
 import {findNextInSeason, findNextSeason, firstPlayableEpisode} from '../utils/nextEpisode';
-import {videoRangeTypeOf} from '../utils/videoRange';
+import {isVideoCopiedTranscode, videoRangeTypeOf} from '../utils/videoRange';
 import {getVolumeState, lastVolumeState} from './systemVolume';
 import {loadShellBridge} from './shellBridge';
 import {linkBitrate} from './linkBitrate';
@@ -54,18 +54,6 @@ const findSubtitleStreamByIndex = (index, ...streamSets) => {
 		if (found) return found;
 	}
 	return null;
-};
-
-// The TranscodeKillr plugin kills an audio-only remux after 10 seconds unless it's tagged, so it's spotted here.
-const isAudioOnlyRemuxTranscode = (mediaSource) => {
-	if (!mediaSource?.TranscodingUrl) return false;
-	const videoStream = (mediaSource.MediaStreams || []).find((s) => s.Type === 'Video');
-	if (!videoStream?.Codec) return false;
-	const match = mediaSource.TranscodingUrl.match(/[?&]VideoCodec=([^&]+)/i);
-	if (!match) return false;
-	const allowed = decodeURIComponent(match[1]).toLowerCase().split(',').map((c) => c.trim());
-	const sourceCodec = videoStream.Codec.toLowerCase();
-	return allowed.includes('copy') || allowed.includes(sourceCodec);
 };
 
 let currentSession = null;
@@ -626,9 +614,12 @@ export const getPlaybackInfo = async (itemId, options = {}) => {
 	// their preferred subtitle language and SubtitleMode.
 	const sentSubtitleStreamIndex = hasExplicitSubtitle ? subtitleStreamIndex : undefined;
 	// Burning a subtitle in means encoding the video, and a transcoding profile that only offers
-	// AV1 would ask for an AV1 encode most servers can't do, so it sits those requests out.
-	if (requestedSubStream && subtitleStreamIndex >= 0 &&
-			(isBurnInSubtitleCodec(requestedSubStream.Codec) || isPgsSubtitleCodec(requestedSubStream.Codec))) {
+	// AV1 would ask for an AV1 encode most servers can't do, so it sits those requests out. It sits
+	// out a fallback from AV1 the TV refused too, since the server would only copy that AV1 into it.
+	const refusedAv1 = directRefused &&
+		(playing?.mediaSource || chosenSource)?.MediaStreams?.some((s) => s.Type === 'Video' && s.Codec === 'av1');
+	if (refusedAv1 || (requestedSubStream && subtitleStreamIndex >= 0 &&
+			(isBurnInSubtitleCodec(requestedSubStream.Codec) || isPgsSubtitleCodec(requestedSubStream.Codec)))) {
 		deviceProfile = {...deviceProfile, TranscodingProfiles: deviceProfile.TranscodingProfiles?.filter((p) => p.VideoCodec !== 'av1')};
 	}
 	if (serverType === 'silo') {
@@ -753,7 +744,8 @@ export const getPlaybackInfo = async (itemId, options = {}) => {
 	// sends to the server for conversion counts as unplayable, since with no track named the
 	// server can direct play it without ever checking the audio.
 	let audioStreamIndex = options.audioStreamIndex;
-	const playableAudio = (s) => isAudioStreamPlayable(s, capabilities, passthroughSettings, mediaSource.Container || '')
+	const inVideo = mediaSource.MediaStreams?.some((s) => s.Type === 'Video');
+	const playableAudio = (s) => (inVideo ? isVideoAudioPlayable : isAudioStreamPlayable)(s, capabilities, passthroughSettings, mediaSource.Container || '')
 		&& !transcodesAudioCodec(storedSettings, s?.Codec);
 	if (audioStreamIndex == null && mediaSource.DefaultAudioStreamIndex != null) {
 		const defaultAudioStream = mediaSource.MediaStreams?.find(
@@ -913,7 +905,8 @@ export const getPlaybackInfo = async (itemId, options = {}) => {
 	const subtitleStreams = extractSubtitleStreams(mediaSource, itemId, creds, storedSettings.assDirectPlay === false, url, playMethod, storedSettings.enablePgsRendering === false, embedTextSubtitles);
 	const chapters = extractChapters(mediaSource);
 
-	const audioOnlyRemux = playMethod === PlayMethod.Transcode && isAudioOnlyRemuxTranscode(mediaSource);
+	// The TranscodeKillr plugin kills an audio-only remux after 10 seconds unless it's tagged as DirectStream.
+	const audioOnlyRemux = playMethod === PlayMethod.Transcode && isVideoCopiedTranscode(mediaSource);
 	const reportedPlayMethod = audioOnlyRemux ? PlayMethod.DirectStream : playMethod;
 
 	replaceSession({
@@ -1168,14 +1161,41 @@ export const fetchSubtitleData = async (subtitleStream) => {
 		}
 	}
 
-	const url = `${serverUrl}/Videos/${itemId}/${mediaSourceId}/Subtitles/${subtitleStream.index}/Stream.js?${jellyfinApi.getTokenParam(serverCredentials?.serverType)}=${apiKey}`;
+	const base = `${serverUrl}/Videos/${itemId}/${mediaSourceId}/Subtitles/${subtitleStream.index}`;
+	const auth = `${jellyfinApi.getTokenParam(serverCredentials?.serverType)}=${apiKey}`;
+
+	const cuesOf = (text) => {
+		const events = parseSubtitleText(text);
+		return events.length ? {TrackEvents: events} : null;
+	};
 
 	try {
-		const response = await fetch(url);
-		if (!response.ok) {
+		const response = await fetch(`${base}/Stream.js?${auth}`);
+		let parsed = null;
+		if (response.ok) {
+			const text = await response.text();
+			try {
+				parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
+			} catch {
+				// Some Emby-compatible servers (ZSpace) send the file as it is, whatever format is asked for.
+				const cues = cuesOf(text);
+				if (cues) return cues;
+			}
+			if (parsed?.TrackEvents?.length) return parsed;
+		} else if (response.status === 500) {
+			// The server tried and failed to extract the track, and asking again in another format would only repeat that.
 			throw new Error(`Failed to fetch subtitles: ${response.status}`);
 		}
-		return await response.json();
+		// A server that can't convert to .js at all may still serve the file itself.
+		const file = await fetch(`${base}/Stream.srt?${auth}`);
+		const cues = file.ok ? cuesOf(await file.text()) : null;
+		// A .js with an empty cue list is kept when the file has none either.
+		if (!cues && Array.isArray(parsed?.TrackEvents)) return parsed;
+		if (!cues) {
+			const first = !response.ok ? `.js ${response.status}` : parsed ? `.js without TrackEvents (${JSON.stringify(parsed).slice(0, 120)})` : 'an unreadable .js';
+			throw new Error(`Failed to fetch subtitles: ${first}, then .srt ${file.ok ? 'without cues' : file.status}`);
+		}
+		return cues;
 	} catch (err) {
 		console.error('[Playback] Failed to fetch subtitle data:', err);
 		return null;
@@ -1679,7 +1699,7 @@ export const canPlayAudioStreamNatively = async (stream, options = {}) => {
 	if (!stream) return false;
 	const capabilities = currentSession?.capabilities || await getDeviceCapabilities(options);
 	const passthroughSettings = await getPlaybackAudioSettings(options);
-	return isAudioStreamPlayable(stream, capabilities, passthroughSettings);
+	return isVideoAudioPlayable(stream, capabilities, passthroughSettings);
 };
 
 // For a native track switch, which needs no reload.

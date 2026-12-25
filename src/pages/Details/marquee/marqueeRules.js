@@ -2,6 +2,10 @@
 import $L from '../../../services/i18n.js'
 import { MEDIA_STATUS, REQUEST_STATUS } from '../../../utils/seerrStatus.js'
 import { authorOf, seriesLine } from '../../../ui/components/books/bookScreens.js'
+import { episodeNumberText, seasonEpisodeCode } from '../../../utils/episodeLabel.js'
+import { orderItemsByIds } from '../collectionPlaylist.js'
+import { mergeMissingByReleaseOrder } from '../seerrMissingCollectionItems.js'
+import { DEFAULT_SORT, SORT_RELEASE_ASCENDING } from '../nouveau/nouveauCollectionSort.js'
 
 // Every other type (a track, a photo, a folder, a channel or a recording) opens on Modern, which
 // lays those out already.
@@ -15,6 +19,7 @@ export const MARQUEE_BUTTON_CAP = 6
 // The cast and crew sit on the first tab, except on a collection, whose first tab holds its films.
 // A show's seasons are tabs of their own after these.
 export const marqueeTabsFor = (type, seerrOnly) => {
+  if (type === 'Person') return ['main', 'movies', 'shows', 'crew', 'musicVideos', 'details']
   if (seerrOnly) return ['main', 'similar', 'details']
   if (type === 'Movie' || type === 'Video' || type === 'MusicVideo') return ['main', 'extras', 'similar', 'details']
   if (type === 'BoxSet') return ['main', 'people', 'details']
@@ -22,7 +27,6 @@ export const marqueeTabsFor = (type, seerrOnly) => {
   if (type === 'Book' || type === 'AudioBook' || type === 'MusicArtist') return ['main', 'similar', 'details']
   if (type === 'MusicAlbum') return ['main', 'artist', 'details']
   if (type === 'Playlist') return ['main', 'details']
-  if (type === 'Person') return ['main', 'movies', 'shows', 'crew', 'musicVideos', 'details']
   return ['main']
 }
 
@@ -93,21 +97,16 @@ export const marqueeDefaultPick = (episodes) => {
   return episodes.find((e) => !played(e) && started(e)) || episodes.find((e) => !played(e)) || episodes[0]
 }
 
-export const marqueeEpisodeCode = (e) =>
-  e && e.ParentIndexNumber != null && e.IndexNumber != null
-    ? $L('S{season} · E{episode}').replace('{season}', e.ParentIndexNumber).replace('{episode}', e.IndexNumber)
-    : null
-
 // An episode card's title reads "E3 · Name".
-export const marqueeEpisodeTitle = (e) => (e.IndexNumber != null ? `${$L('E{episode}').replace('{episode}', e.IndexNumber)} · ${e.Name || ''}` : e.Name || '')
+export const marqueeEpisodeTitle = (e) => (e.IndexNumber != null ? `${$L('E{episode}').replace('{episode}', episodeNumberText(e))} · ${e.Name || ''}` : e.Name || '')
 
 // The ticket's stub shows a film's runtime, an episode's number, or for a show or season the episode
 // Play starts. `runtime` is the item's runtime already formatted.
 export const marqueeStub = (item, { next, runtime } = {}) => {
   const t = item && item.Type
-  if (t === 'Episode') return marqueeEpisodeCode(item) || runtime || null
+  if (t === 'Episode') return seasonEpisodeCode(item) || runtime || null
   if (t === 'Movie' || t === 'Video' || t === 'MusicVideo' || t === 'AudioBook') return runtime || null
-  if (t === 'Series' || t === 'Season') return next ? marqueeEpisodeCode(next) : null
+  if (t === 'Series' || t === 'Season') return seasonEpisodeCode(next) || null
   if (t === 'Book') {
     const pct = (item.UserData && item.UserData.PlayedPercentage) || 0
     // Rounding never reads 0% or 100% on a book still being read.
@@ -120,14 +119,40 @@ export const marqueeStub = (item, { next, runtime } = {}) => {
 export const marqueeAlbumResumeIndex = (tracks) =>
   (tracks || []).findIndex((x) => !played(x) && (started(x) || ((x.UserData && x.UserData.PlayedPercentage) || 0) > 0))
 
+// The line under a playlist entry's title: a film's year, an episode's show and number, a track's
+// artist and album.
+export const marqueeEntryLine = (item) => {
+  const t = item && item.Type
+  const year = item && item.ProductionYear ? String(item.ProductionYear) : ''
+  let parts
+  if (t === 'Movie') parts = [$L('Movie'), year]
+  else if (t === 'Episode') parts = [item.SeriesName || '', seasonEpisodeCode(item) || (item.IndexNumber != null ? $L('E{episode}').replace('{episode}', episodeNumberText(item)) : '')]
+  else if (t === 'Audio') parts = [(marqueeAlbumArtist(item) || {}).name || '', item.Album || '']
+  else parts = [year]
+  return parts.filter(Boolean).join(' · ')
+}
+
+// The shape of a playlist entry's thumbnail, width over height.
+export const marqueeEntryAspect = (item) => {
+  const t = item && item.Type
+  if (t === 'Movie' || t === 'Series' || t === 'BoxSet') return 2 / 3
+  if (t === 'Episode' || t === 'Video' || t === 'MusicVideo' || t === 'TvChannel') return 16 / 9
+  return 1
+}
+
+// The track an album that's been started resumes on, marked in its list, or -1.
+export const marqueeAlbumCurrent = (album, tracks) => {
+  const ud = (album && album.UserData) || {}
+  return ud.PlaybackPositionTicks > 0 || ud.PlayedPercentage > 0 ? marqueeAlbumResumeIndex(tracks) : -1
+}
+
 // On a music or playlist page the stub shows the track an album resumes on or its track count, an
 // artist's album count, or a playlist's item count.
 export const marqueeMusicStub = (item, { tracks = [], albums = [] } = {}) => {
   const t = item && item.Type
   if (t === 'MusicAlbum') {
     if (!tracks.length) return null
-    const ud = item.UserData || {}
-    const at = ud.PlaybackPositionTicks > 0 || ud.PlayedPercentage > 0 ? marqueeAlbumResumeIndex(tracks) : -1
+    const at = marqueeAlbumCurrent(item, tracks)
     return at >= 0 ? $L('Track {number}').replace('{number}', at + 1) : counted(tracks.length, '1 track', '{count} tracks')
   }
   if (t === 'MusicArtist') return albums.length ? counted(albums.length, '1 album', '{count} albums') : null
@@ -211,6 +236,29 @@ export const marqueePersonTitleCount = (filmography, guests, musicVideos) =>
 // Keeps a person's Seerr cards of one kind ('movie' or 'tv') that the library doesn't have yet.
 export const marqueeSeerrCredits = (cards, mediaType) =>
   (cards || []).filter((c) => c._seerrMediaType === mediaType && !(c.mediaInfo && c.mediaInfo.status === MEDIA_STATUS.AVAILABLE))
+
+// A collection's titles for its row. The library's go in the order Play takes them, a show at its first
+// episode, while `followsPlay` is on. The missing ones slot in by release date when the row is in release
+// order, and go last otherwise.
+export const marqueeCollectionFilms = (owned, missing, { followsPlay, sort, index = [], entries = [] }) => {
+  let films = owned
+  if (followsPlay && index.length) {
+    const seriesOf = {}
+    entries.forEach((e) => (seriesOf[e.id] = e.seriesId))
+    const placed = {}
+    const ids = []
+    index.forEach((id) => {
+      const series = seriesOf[id]
+      if (series && !placed[series]) {
+        placed[series] = true
+        ids.push(series)
+      }
+      ids.push(id)
+    })
+    films = orderItemsByIds(owned, ids)
+  }
+  return !followsPlay || sort === DEFAULT_SORT || sort === SORT_RELEASE_ASCENDING ? mergeMissingByReleaseOrder(films, missing) : films.concat(missing)
+}
 
 // A collection's stub reads "2 of 5" while part way through it, else how many films it holds.
 export const marqueeFilmStub = (owned, next) => {

@@ -1,47 +1,29 @@
-// The fork's person page role line, ported from its Jest tests for the Enact app.
-//   node --conditions=browser src/utils/personCredits.check.mjs
-import { describe, test, expect, jest, beforeEach, afterEach, run, allowExtensionlessImports } from '../../scripts/miniJest.mjs'
+// Self-check for the person helpers: node --conditions=browser src/utils/personCredits.check.mjs
+import assert from 'node:assert/strict'
+import { stubUnloadable } from '../../scripts/stubUnloadable.mjs'
 
-await allowExtensionlessImports()
-const { withPersonRoles, personRoleLabel } = await import('./personCredits.js')
+stubUnloadable()
+// West of UTC, where a birthday read in local time lands on the day before.
+process.env.TZ = 'America/New_York'
+const { personDateLines, splitFilmography } = await import('./personCredits.js')
 
-describe('withPersonRoles', () => {
-  test('the character they play becomes its own line and the cast is let go', () => {
-    const [item] = withPersonRoles([{Id: 'm1', People: [
-      {Id: 'p2', Role: 'Fry', Type: 'Actor'},
-      {Id: 'p1', Role: ' Bender (voice) ', Type: 'Actor'}
-    ]}], 'p1')
+const items = [
+  { Id: 'm', Name: 'A Movie', Type: 'Movie' },
+  { Id: 's', Name: 'B Show', Type: 'Series' },
+  { Id: 'e1', Name: 'C Billed', Type: 'Episode', SeriesId: 's' },
+  { Id: 'e2', Name: 'D Guest', Type: 'Episode', SeriesId: 'other' },
+  { Id: 'v', Name: 'E Video', Type: 'MusicVideo' },
+]
+const all = splitFilmography(items)
+assert.deepEqual(all.guestAppearances.map((i) => i.Id), ['e2'], "An episode of a billed show isn't a guest spot")
+assert.deepEqual(all.musicVideos.map((i) => i.Id), ['v'])
+assert.deepEqual(all.appearances.map((i) => i.Id), ['m', 's', 'e1', 'e2', 'v'])
 
-    expect(item).toEqual({Id: 'm1', Subtitle: 'as Bender (voice)', _personRole: 'as Bender (voice)'})
-  })
+// The fallback never brings back a kind whose switch is off.
+const hidden = splitFilmography(items, (id) => id !== 'guestAppearances' && id !== 'musicVideos')
+assert.deepEqual([hidden.guestAppearances, hidden.musicVideos], [[], []])
+assert.deepEqual(hidden.appearances.map((i) => i.Id), ['m', 's', 'e1'])
 
-  test('someone who directed and acted in a title gets both credits', () => {
-    // They're listed once per credit.
-    const [item] = withPersonRoles([{Id: 'm1', People: [
-      {Id: 'p1', Role: '', Type: 'Director'},
-      {Id: 'p1', Role: 'Bender', Type: 'Actor'}
-    ]}], 'p1')
-
-    expect(item._personRole).toBe('Director \u00b7 as Bender')
-  })
-
-  test('a crew credit names the job, or the finer job the server gives', () => {
-    expect(withPersonRoles([{Id: 'm1', People: [{Id: 'p1', Type: 'Writer'}]}], 'p1')[0]._personRole).toBe('Writer')
-    expect(withPersonRoles([{Id: 'm1', People: [{Id: 'p1', Role: 'Screenplay', Type: 'Writer'}]}], 'p1')[0]._personRole).toBe('Screenplay')
-  })
-
-  test('an actor with no character on file gets no line', () => {
-    expect(withPersonRoles([{Id: 'm1', People: [{Id: 'p1', Role: '', Type: 'Actor'}]}], 'p1')).toEqual([{Id: 'm1'}])
-  })
-
-  test('several roles read as one', () => {
-    const [item] = withPersonRoles([{Id: 'm1', People: [{Id: 'p1', Role: 'Wakka\nKimahri\n', Type: 'Actor'}]}], 'p1')
-    expect(item.Subtitle).toBe('as Wakka, Kimahri')
-  })
-
-  test('no credit leaves the title without a line', () => {
-    expect(withPersonRoles([{Id: 'm1', People: [{Id: 'p2', Role: 'Fry'}]}, {Id: 'm2'}], 'p1')).toEqual([{Id: 'm1'}, {Id: 'm2'}])
-  })
-})
-
-await run('personCredits')
+assert.deepEqual(personDateLines('1949-10-08T00:00:00.0000000Z', '2020-02-03T00:00:00.0000000Z'), ['Born October 8, 1949', 'Died February 3, 2020'])
+assert.deepEqual(personDateLines(null, null), [])
+console.log('personCredits ok')

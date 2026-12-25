@@ -15,6 +15,7 @@ assert.deepEqual(r.marqueeTabsFor('BoxSet'), ['main', 'people', 'details'])
 assert.deepEqual(r.marqueeTabsFor('Series'), ['main'])
 assert.deepEqual(r.marqueeTabsFor('Movie', true), ['main', 'similar', 'details'])
 assert.deepEqual(r.marqueeTabsFor('Person'), ['main', 'movies', 'shows', 'crew', 'musicVideos', 'details'])
+assert.deepEqual(r.marqueeTabsFor('Person', true), ['main', 'movies', 'shows', 'crew', 'musicVideos', 'details'])
 assert.deepEqual(r.marqueeTabsFor('MusicAlbum'), ['main', 'artist', 'details'])
 assert.deepEqual(r.marqueeTabsFor('Playlist'), ['main', 'details'])
 assert.deepEqual(r.marqueeTabsFor('AudioBook'), ['main', 'similar', 'details'])
@@ -41,13 +42,11 @@ assert.equal(r.marqueeDefaultPick([]), null)
 
 // The ticket's stub shows an episode's number, a film's runtime, or the episode a show's Play starts.
 // The stubbed strings come back as their English keys.
-const code = r.marqueeEpisodeCode({ ParentIndexNumber: 2, IndexNumber: 3 })
-assert.equal(code, 'S2 · E3')
 assert.equal(r.marqueeEpisodeTitle({ IndexNumber: 4, Name: 'Pilot' }), 'E4 · Pilot')
-assert.equal(r.marqueeStub({ Type: 'Episode', ParentIndexNumber: 2, IndexNumber: 3 }), code)
+assert.equal(r.marqueeStub({ Type: 'Episode', ParentIndexNumber: 2, IndexNumber: 3 }), 'S2:E3')
 assert.equal(r.marqueeStub({ Type: 'Episode' }, { runtime: '42m' }), '42m')
 assert.equal(r.marqueeStub({ Type: 'Movie' }, { runtime: '1h 52m' }), '1h 52m')
-assert.equal(r.marqueeStub({ Type: 'Series' }, { next: { ParentIndexNumber: 2, IndexNumber: 3 } }), code)
+assert.equal(r.marqueeStub({ Type: 'Series' }, { next: { ParentIndexNumber: 2, IndexNumber: 3 } }), 'S2:E3')
 assert.equal(r.marqueeStub({ Type: 'Series' }), null)
 
 // A collection counts its films, and says which one it's on once part way through.
@@ -96,6 +95,17 @@ assert.equal(r.marqueeAlbumResumeIndex(tracks), 1)
 assert.equal(r.marqueeMusicStub({ Type: 'MusicAlbum', UserData: { PlayedPercentage: 40 } }, { tracks }), 'Track {number}'.replace('{number}', 2))
 assert.equal(r.marqueeMusicStub({ Type: 'MusicAlbum', UserData: {} }, { tracks }), '{count} tracks'.replace('{count}', 3))
 assert.equal(r.marqueeMusicStub({ Type: 'MusicArtist' }, { albums: [] }), null)
+assert.equal(r.marqueeAlbumCurrent({ UserData: { PlayedPercentage: 40 } }, tracks), 1)
+assert.equal(r.marqueeAlbumCurrent({ UserData: {} }, tracks), -1)
+
+assert.equal(r.marqueeEntryLine({ Type: 'Movie', ProductionYear: 2001 }), 'Movie · 2001')
+assert.equal(r.marqueeEntryLine({ Type: 'Episode', SeriesName: 'Bluey', ParentIndexNumber: 2, IndexNumber: 5 }), 'Bluey · S2:E5')
+assert.equal(r.marqueeEntryLine({ Type: 'Episode', SeriesName: 'Bluey', IndexNumber: 5 }), 'Bluey · E5')
+assert.equal(r.marqueeEntryLine({ Type: 'Audio', AlbumArtist: 'Low', Album: 'Things We Lost' }), 'Low · Things We Lost')
+assert.equal(r.marqueeEntryLine({ Type: 'Audio' }), '')
+assert.equal(r.marqueeEntryAspect({ Type: 'Movie' }), 2 / 3)
+assert.equal(r.marqueeEntryAspect({ Type: 'Episode' }), 16 / 9)
+assert.equal(r.marqueeEntryAspect({ Type: 'Audio' }), 1)
 assert.equal(r.marqueeStub({ Type: 'Book', UserData: { PlayedPercentage: 99.7 } }), '99%')
 assert.equal(r.marqueeStub({ Type: 'Book', UserData: { PlayedPercentage: 100 } }), null)
 assert.deepEqual(r.marqueePlaylistKinds([{ Type: 'Movie' }, { Type: 'Audio' }, { Type: 'Audio' }]), ['1 film', '{count} tracks'.replace('{count}', 2)])
@@ -117,6 +127,18 @@ const seerrCards = [
 ]
 assert.deepEqual(r.marqueeSeerrCredits(seerrCards, 'movie').map((c) => c.Id), ['b'])
 assert.deepEqual(r.marqueeSeerrCredits(seerrCards, 'tv').map((c) => c.Id), ['c'])
+
+// A collection's row goes in Play's order, with a show at its first episode there.
+const film = (Id, ProductionYear) => ({ Id, ProductionYear })
+const inBox = [film('m1', 2001), film('show', 2005), film('m2', 1999)]
+const play = { followsPlay: true, sort: 'custom', index: ['m2', 'e2', 'm1', 'e1'], entries: [{ id: 'm1' }, { id: 'm2' }, { id: 'e1', seriesId: 'show' }, { id: 'e2', seriesId: 'show' }] }
+const filmIds = (missing, opts) => r.marqueeCollectionFilms(inBox, missing, opts).map((f) => f.Id)
+assert.deepEqual(filmIds([], play), ['m2', 'show', 'm1'])
+assert.deepEqual(filmIds([], { ...play, followsPlay: false }), ['m1', 'show', 'm2'])
+// The missing titles go last, or in by release date while the row is in release order.
+assert.deepEqual(filmIds([film('new', 2000)], play), ['m2', 'show', 'm1', 'new'])
+assert.deepEqual(filmIds([film('new', 2000)], { ...play, sort: 'releaseAscending', index: ['m2', 'm1', 'e1'] }), ['m2', 'new', 'm1', 'show'])
+assert.deepEqual(filmIds([film('new', 2000)], { followsPlay: false, sort: 'custom' }), ['new', 'm1', 'show', 'm2'])
 
 // A show's page takes where to open once, and only its own.
 r.setMarqueeOpenOn({ seriesId: 'show', seasonId: 's2', episodeId: 'e5' })

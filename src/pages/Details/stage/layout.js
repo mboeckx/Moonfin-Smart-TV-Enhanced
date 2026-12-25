@@ -3,9 +3,10 @@
 import { cssShift, fontFor, themeSpacing } from '../../../ui/text.js'
 import { textWidth } from '../../../ui/components/details/measure.js'
 import { formatDetailReleaseDate } from '../../../utils/dateFormat.js'
-import { metaPieces, ratingValues } from '../modern/meta.js'
-import { ratingEntries, ratingsRow } from '../modern/hero.js'
+import { metaPieces } from '../modern/meta.js'
+import { ratingsRow } from '../modern/hero.js'
 import { drawStatusPill, drawStatusPills, statusPillH, statusPillsW, statusPillW } from '../statusPill.js'
+import { spacedLength } from '../../../ui/letterSpacing.js'
 
 // A Seerr title's TMDB art has no server blur, so a small size of it stands in for one.
 // shortcut: w300 stretched is softer than sharp but not a 20px blur, draw a real blur if it reads too crisp.
@@ -16,7 +17,7 @@ export const softExternal = (url, blur) => (blur > 0 && /image\.tmdb\.org|\/t\/p
 const spacedW = (str, size, weight, ls) => {
   const s = String(str)
   const inherit = /^neon-/.test(fontFor(s, weight)) ? themeSpacing() : 0
-  return textWidth(s, size, weight) + (ls ? (ls - inherit) * s.length : 0)
+  return textWidth(s, size, weight) + (ls ? (ls - inherit) * spacedLength(s) : 0)
 }
 
 export const txt = (out, k, x, y, str, size, weight, color, extra) => {
@@ -53,18 +54,14 @@ const ink = (t, a, white) => (t && t.ob ? t.ob(a) : white)
 export const stagePieces = (v) => {
   const it = v.item
   const L = v.lists
-  const pieces = metaPieces({
-    item: it.Type === 'Episode' ? { ...it, ParentIndexNumber: null } : it, settings: v.settings, year: formatDetailReleaseDate(it, { showFullDate: Boolean(v.settings?.detailShowFullDate), dateFormat: v.settings?.dateFormat }),
+  const out = metaPieces({
+    item: it, settings: v.settings, year: formatDetailReleaseDate(it, { showFullDate: Boolean(v.settings?.detailShowFullDate), dateFormat: v.settings?.dateFormat }),
     officialRating: it.OfficialRating || '', runtime: v.runtime, endsAt: v.endsAt, seasonCount: it.ChildCount || L.seasons.length || 0,
     genres: it.Genres || [], episodes: L.episodes, episodeRatings: L.episodeRatings, playlistTracks: v.playlistTracks || [],
     upcomingText: v.upcoming, seerr: v.seerr,
   })
-  const genres = (it.Genres || []).slice(0, 3)
-  const out = pieces.map((p) => {
-    if (p.kind === 'text' && genres.length && p.text === genres.join(' · ')) return { ...p, text: genres.join(' • ') }
-    if (p.kind === 'text' && it.OfficialRating && p.text === it.OfficialRating) return { ...p, rating: true }
-    return p
-  })
+    .filter((p) => p.id !== 'episode')
+    .map((p) => (p.id === 'genres' ? { ...p, text: p.genres.join(' • ') } : p.id === 'parentalRating' ? { ...p, rating: true } : p))
   if (v.techSize) out.push({ kind: 'text', text: v.techSize })
   return out
 }
@@ -130,8 +127,7 @@ export const stageTechLine = (out, chips, x0, y0, maxW, t, { center = false, k =
 // source names off, as Quick Look does.
 export const stageRatings = (out, v, x0, y0, maxW, t, { center = false, labels } = {}) => {
   const s = v.settings
-  const entries = ratingEntries(ratingValues(v.item, s, v.mdbRatings || []))
-  if (!entries.length) return 0
+  if (!v.ratings.length) return 0
   const style = { labels: labels === false ? false : s.showRatingLabels !== false, badges: s.showRatingBadges !== false }
-  return ratingsRow(out, entries, x0, y0, maxW, style, t, center)
+  return ratingsRow(out, v.ratings, x0, y0, maxW, style, t, center)
 }

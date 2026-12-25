@@ -68,7 +68,7 @@
     "Backdrops": "Panos de Fundo",
     "Background Backdrops": "Imagens de Fundo",
     "Background Color": "Cor de Fundo",
-    "Banner": "Bandeira",
+    "Media bar style": "Bandeira",
     "Behavior": "Comportamento",
     "Biography": "Biografia",
     "Bitrate": "Taxa de Bits",
@@ -545,7 +545,7 @@
     "Show Genres Button": "Mostrar Botão de Gêneros",
     "Show Genres rows in Home Sections.": "Mostrar linhas de gêneros nas seções iniciais.",
     "Show Less": "Mostrar Menos",
-    "Show Libraries in Toolbar": "Mostrar Bibliotecas na Barra de Ferramentas",
+    "Show Libraries Button": "Mostrar Bibliotecas na Barra de Ferramentas",
     "Show MDBList and TMDB ratings": "Mostrar avaliações do MDBList e TMDB",
     "Show Media Details": "Mostrar Detalhes da Mídia",
     "Show More": "Mostrar Mais",
@@ -1034,5 +1034,10 @@
     "This theme couldn't be loaded.": "Não foi possível carregar este tema.",
     "Syncing playback to {groupName}": "Sincronizando a reprodução com {groupName}",
     "SyncPlay Group": "SyncPlay Grupo",
-    "Options": "Opções"
+    "Options": "Opções",
+    "Replay": "Reproduzir Novamente",
+    "Born {date}": "Nasceu {date}",
+    "Died {date}": "Morreu {date}",
+    "Age {age}": "Idade {age}",
+    "Track {number}": "Rastrear {number}"
 }

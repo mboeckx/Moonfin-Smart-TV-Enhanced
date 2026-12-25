@@ -31,8 +31,9 @@ import { studioRowSortBy } from '../utils/studioRowSort.js'
 import { studioLogoIndex } from '../pages/Details/studioLogos.js'
 import { pickRepresentative } from './genreSamples.js'
 import { loadCollectionRowItems } from '../utils/collectionRowItems.js'
-import { SEERR_SECTION_TO_CONFIG, fetchSeerrHomeRow, getSeerrHomeRowConfigs, normalizeMediaItem } from '../utils/seerrHomeRows.js'
-import { loadSliderHomeRow } from '../utils/seerrSliders.js'
+import { SEERR_SECTION_TO_CONFIG, fetchSeerrHomeRow, getSeerrHomeRowConfigs, seerrTitleRow } from '../utils/seerrHomeRows.js'
+import { homeRowSlider, loadSliderPage } from '../utils/seerrSliders.js'
+import seerrApi from '../services/seerrApi.js'
 import { seasonalCountryParam } from '../utils/seasonalRow.js'
 import { setTmdbThumbsAvailable } from '../utils/tmdbThumb.js'
 import { resolveDeviceCountry } from '../utils/deviceCountry.js'
@@ -46,6 +47,7 @@ import { unifiedMode } from '../ui/components/library/multiServer.js'
 import { FULL_ROW_READ, ROW_MAX_ITEMS, ROW_PAGE_SIZE, moreAfter, nextHeadLength, extendRow, readFoldedHead } from '../utils/rowPaging.js'
 import { fetchWatchingNow } from '../services/mdblistApi.js'
 import { shuffled } from '../utils/shuffled.js'
+import { readAhead, takeAhead } from '../utils/readAhead.js'
 
 const ROW_LIMIT = 20
 const CALENDAR_IDS = ['radarr_calendar', 'sonarr_calendar']
@@ -85,6 +87,18 @@ const ROW_SETTINGS = [
   'radarrCalendarHideDownloaded', 'sonarrCalendarShowDate', 'sonarrCalendarShowEpisodeInfo', 'sonarrCalendarHideDownloaded',
 ]
 export const homeRowsKey = () => JSON.stringify(ROW_SETTINGS.map((k) => settings.get(k)))
+// The key rows built under `key` would have with only this device's hidden lists changed since, which
+// a hide reads again in place. Anything else changed needs the rows built again.
+const HIDDEN_LISTS = ['hiddenContinueWatchingItems', 'hiddenNextUpSeries']
+export const withHiddenLists = (key) => {
+  try {
+    const values = JSON.parse(key)
+    HIDDEN_LISTS.forEach((k) => (values[ROW_SETTINGS.indexOf(k)] = settings.get(k)))
+    return JSON.stringify(values)
+  } catch (e) {
+    return key
+  }
+}
 
 const itemsOf = (res) => (Array.isArray(res) ? res : (res && res.Items) || [])
 
@@ -595,15 +609,25 @@ const seerrSignedIn = async (ctx) => {
   return seerr && seerr.enabled && seerr.authenticated ? seerr : null
 }
 
+const seerrSort = (ctx) => (items) => sortExternalItems(items, ctx.s.seerrRowsSortBy, ctx.s.seerrRowsSortOrder)
+// Seerr's account, read once for the rows that check its permissions.
+const seerrUser = (ctx) => ctx.seerrUser || (ctx.seerrUser = seerrApi.getUser().catch(() => null))
+
+// `ctx.withoutDiscover` leaves the Discover tile off the shortcuts, for Discover's own rows.
 const loadSeerr = async (ctx, section) => {
   const seerr = await seerrSignedIn(ctx)
   const cfg = seerr && getSeerrHomeRowConfigs().find((c) => c.id === SEERR_SECTION_TO_CONFIG[section.id])
   if (!cfg) return []
-  const items = await fetchSeerrHomeRow(cfg.id, { userId: seerr.user && seerr.user.seerrUserId })
-  const sorted = cfg.type === 'shortcut' ? items : sortExternalItems(items, ctx.s.seerrRowsSortBy, ctx.s.seerrRowsSortOrder)
+  const got = await fetchSeerrHomeRow(cfg.id, {
+    userId: seerr.user && seerr.user.seerrUserId,
+    user: () => seerrUser(ctx),
+    sort: seerrSort(ctx),
+    withoutDiscover: !!ctx.withoutDiscover,
+  })
   const tiles = cfg.type === 'genre' || cfg.type === 'studio' || cfg.type === 'network' || cfg.type === 'shortcut'
   const type = cfg.cardType === 'portrait' ? 'poster' : cfg.cardType === 'logo' ? 'logo' : 'landscape'
-  return [row(section.id, cfg.title, sorted, type, { isSeerrRow: true, isTileRow: tiles })]
+  const r = row(section.id, cfg.title, got.items, type, { isSeerrRow: true, isTileRow: tiles })
+  return [got.readHead ? pageable(r, got.result, ROW_LIMIT, got.readHead) : r]
 }
 
 // MDBList's Watching Now chart. Owned titles become library items so they open and play without Seerr.
@@ -618,9 +642,11 @@ const loadWatchingNow = async (ctx) => {
 
 const loadSlider = async (ctx, section) => {
   if (!(await seerrSignedIn(ctx))) return []
-  const loaded = await loadSliderHomeRow(section).catch(() => null)
-  if (!loaded || !loaded.results.length) return []
-  return [row(section.id, loaded.slider.title, sortExternalItems(loaded.results.map(normalizeMediaItem), ctx.s.seerrRowsSortBy, ctx.s.seerrRowsSortOrder), 'poster', { isSeerrRow: true })]
+  const slider = await homeRowSlider(section).catch(() => null)
+  if (!slider) return []
+  const got = await seerrTitleRow((page) => loadSliderPage(slider, page), seerrSort(ctx)).catch(() => null)
+  if (!got || !got.items.length) return []
+  return [pageable(row(section.id, slider.title, got.items, 'poster', { isSeerrRow: true }), got.result, ROW_LIMIT, got.readHead)]
 }
 
 // A collection, genre, playlist or Silo section picked as a row of its own (the Moonbase plugin sections).
@@ -677,11 +703,8 @@ const loadPicked = async (ctx, section) => {
   return [pageable(row(section.id, title, itemsOf(first), 'poster', { isPluginRow: true, collection }), first, PICKED_ROW_LIMIT, readHead)]
 }
 
-// The enabled sections in the user's order, each a unit Home loads on its own, and what the loaders share.
-// [tried] plans with those settings instead of the saved ones, for Settings' live preview, and
-// leaves the rows Home has shown alone.
-export const planHomeRows = (libraries, tried = null) => {
-  const s = tried || settings.all()
+// The sections [s] puts on Home in the user's order, and which of them are the calendars.
+export const homeSections = (s) => {
   const serverUrl = getServerUrl()
   const others = otherSavedServerKeys(serverUrl, getStore().servers)
   // A layout from a client that predates the seasonal or Watching Now row lacks it, so its own
@@ -717,9 +740,16 @@ export const planHomeRows = (libraries, tried = null) => {
   // The lists the viewer pasted come after every row with a place in the order.
   const custom = !isKidsMode(s) && s.useMoonfinPlugin ? s.customHomeRows || [] : []
   custom.filter((r) => r && r.enabled).forEach((r) => sections.push({ id: `external-${r.id}`, custom: r }))
+  return { sections, charts, calendarIds, calendarsMerged }
+}
 
+// The enabled sections, each a unit Home loads on its own, and what the loaders share.
+// [tried] plans with those settings instead of the saved ones, for Settings' live preview, and
+// leaves the rows Home has shown alone.
+export const planHomeRows = (libraries, tried = null) => {
+  const s = tried || settings.all()
+  const { sections, charts, calendarIds, calendarsMerged } = homeSections(s)
   const audioSort = apiSortBy(s.audioRowsSortBy || 'SortName')
-  if (!tried) noteHomePlan(sections)
   const ctx = {
     s,
     tried: !!tried,
@@ -786,7 +816,8 @@ const loadSectionRows = async (section, ctx) => {
   if (section.custom) return loadCustom(ctx, section)
   if (CALENDAR_IDS.indexOf(section.id) >= 0) return loadCalendar(ctx, section)
   if (section.id.indexOf('sinceyouwatched') === 0) return loadSinceYouWatchedSection(ctx, section)
-  await ctx.libsReady
+  // Continue Watching and Next Up don't read the libraries, so they don't wait for them.
+  if (['resume', 'nextup', 'continue-nextup'].indexOf(section.id) < 0) await ctx.libsReady
   return LOADERS[section.id](ctx)
 }
 
@@ -843,7 +874,7 @@ export const placeholderRow = (section, ctx) => ({
 export const readHomeSection = async (section, ctx) => {
   try {
     const rows = (await loadSectionRows(section, ctx)).filter((r) => r.items.length)
-    if (!ctx.tried && rows.length) noteHomeRows(section.id, rows)
+    if (!ctx.tried && rows.length) noteHomeRows(section.id, rows, ctx.s)
     return rows
   } catch (e) {
     console.warn('[home] row failed', section.id, e)
@@ -857,18 +888,16 @@ export const loadHomeSection = async (section, ctx) => (await readHomeSection(se
 const LIBRARY_RETRY_DELAYS_MS = [3000, 8000, 20000, 45000]
 let libraryRetry = null
 
-// The rows Home last loaded, by section in Home's order, for Settings' live preview. A reload keeps
-// a section's rows until Home has them again, and another user starts over.
-const shown = { owner: '', order: [], rows: {}, version: 0 }
+// The rows Home last loaded, by section, and the settings each was read with, for Settings' live
+// preview. A reload keeps a section's rows until Home has them again, and another user starts over.
+const shown = { owner: '', rows: {}, readWith: {}, version: 0 }
 const shownListeners = []
-const noteHomePlan = (sections) => {
+export const noteHomeRows = (id, rows, s) => {
   const owner = getServerUrl() + '|' + getUserId()
   if (owner !== shown.owner) shown.rows = {}
   shown.owner = owner
-  shown.order = sections.map((section) => section.id)
-}
-const noteHomeRows = (id, rows) => {
   shown.rows[id] = rows
+  shown.readWith[id] = s
   shown.version++
   shownListeners.slice().forEach((fn) => fn())
 }
@@ -886,13 +915,16 @@ export const onHomeRowsShown = (fn) => {
 let ownLibraries = null
 export const serverLibraries = () => ownLibraries
 
+const librariesKey = () => `libraries|${getServerUrl()}|${getServerType()}|${getUserId()}|${getApiKey()}`
+export const readLibrariesAhead = () => readAhead(librariesKey(), () => api.getLibraries())
+
 // The nav's libraries. With Multi-Server Libraries on and more than one server signed in, every
 // server's libraries come with the server's name after each, or behind one Movies and one TV Shows
 // library with Merge Libraries by Type. A server that hasn't answered is read again a little later.
 export const loadLibraries = async (attempt = 0) => {
   clearTimeout(libraryRetry)
   if (!(await unifiedMode())) {
-    ownLibraries = itemsOf(await api.getLibraries())
+    ownLibraries = itemsOf(await takeAhead(librariesKey(), () => api.getLibraries()))
     return ownLibraries
   }
   const { libraries, complete } = await readLibrariesFromAllServers()

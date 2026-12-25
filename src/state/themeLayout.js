@@ -6,12 +6,13 @@ import { getFromStorage, saveToStorage } from '../services/storage.js'
 import { getServerUrl, getUserId } from '../services/jellyfinApi.js'
 import { homeBackdropSettings, homeBackdropStyle } from '../utils/homeBackdropStyle.js'
 import { profileToLocal } from './settingsSync.js'
+import { MEDIA_BAR_SWITCH, SWITCH } from './themeTrees.js'
 import * as settings from './settings.js'
 
 // SCHEMA.md's layout keys. Anything else in the block is ignored.
 const LAYOUT_KEYS = [
   'navbarPosition', 'topNavbarStyle', 'sidebarStyle', 'bottomNavbarStyle', 'detailScreenStyle', 'homeRowsStyle', 'libraryStyle',
-  'musicLibraryStyle', 'bookLibraryStyle', 'calendarStyle', 'mediaBarMode', 'homeBackdropStyle', 'detailsBackdropEnabled',
+  'musicLibraryStyle', 'bookLibraryStyle', 'calendarStyle', 'mediaBarMode', 'mediaBarRowPeek', 'homeBackdropStyle', 'detailsBackdropEnabled',
   'detailsScreenBlur', 'browsingBlur', 'detailExpandedTabs', 'posterSize',
 ]
 const STORAGE_KEY = 'themeLayoutSnapshots'
@@ -75,4 +76,17 @@ export const restoreThemeLayout = async () => {
   if (!before) return
   await keep(null)
   settings.update(before)
+}
+
+// Keep mine, for a theme whose trees would draw: the switches in `keys` turn off. Both switches are
+// saved first so Restore can bring them back, unless an earlier snapshot already holds them.
+export const declineThemeLayout = async (keys) => {
+  const all = settings.all()
+  await loadLayoutSnapshots()
+  if (!hasLayoutSnapshot()) await keep({ [SWITCH]: all[SWITCH], [MEDIA_BAR_SWITCH]: all[MEDIA_BAR_SWITCH] })
+  const off = {}
+  keys.forEach((key) => {
+    off[key] = false
+  })
+  settings.update(off)
 }

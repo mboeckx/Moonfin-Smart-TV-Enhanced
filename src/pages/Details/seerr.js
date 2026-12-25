@@ -7,13 +7,14 @@ import $L from '../../services/i18n.js'
 import * as seerrApi from '../../services/seerrApi.js'
 import { api, getServerType, getServerUrl } from '../../services/jellyfinApi.js'
 import { checkSeerr } from '../../state/seerr.js'
-import { MEDIA_STATUS, REQUEST_STATUS } from '../../utils/seerrStatus.js'
+import { MEDIA_STATUS, REQUEST_STATUS, hiddenSeerrItem } from '../../utils/seerrStatus.js'
 import { getStatusPills, isSeasonRerequestable, seasonMarkerStatus } from '../../utils/seerrBadges.js'
 import { cancelableRequests, isContinuingSeries, requestOfferFor, seasonNumbersOf, unavailableOrRequestedSeasons } from '../../utils/seerrRequestRules.js'
 import { hasMediaFacts } from '../../utils/seerrMediaFacts.js'
 import { normalizeMediaItem } from '../../utils/seerrHomeRows.js'
 import { streamingProviders as providersFor, streamingRegion } from '../../utils/seerrStreaming.js'
 import { IDLE, bestSearchMatch, isSeerrOnlyItem, isSeriesPart, seerrTargetFor, seriesTargetFrom } from '../../utils/seerrTarget.js'
+import { isPartRequestable } from '../Seerr/collectionParts.js'
 
 const IDLE_OVERLAY = {
   isActive: false, loading: false, details: null, statusPills: [], seasonMarkers: new Map(), similarCards: [], recommendationCards: [],
@@ -25,18 +26,8 @@ export const idleSeerr = () => ({ ...IDLE_OVERLAY })
 
 const chipCount = (d) => ((d && d.genres) || []).length + ((d && d.keywords) || []).length
 
-const pages = async (fetcher, id) => {
-  const out = []
-  for (let page = 1; page <= 3; page++) {
-    try {
-      const data = await fetcher(id, page)
-      if (data && data.results) out.push(...data.results)
-    } catch (e) {
-      break
-    }
-  }
-  return out
-}
+// One page holds the 20 titles a row keeps.
+const firstPage = (fetcher, id) => fetcher(id, 1).then((data) => (data && data.results) || [], () => [])
 
 const resolveTarget = async (item) => {
   if (isSeriesPart(item)) {
@@ -79,9 +70,34 @@ export const loadSeerrOverlay = async (item, showsSection) => {
   return { ...overlay, showsReportIssue: Boolean(siloIssues), siloIssues }
 }
 
+// A collection only Seerr knows offers Request Collection while the viewer may ask for movies and a
+// part is left to ask for. Its sheet gets the parts, the viewer's permissions and movie quota, and
+// the Radarr servers for a viewer allowed to pick where requests go.
+const collectionOverlay = async (item, seerr) => {
+  const user = await seerrApi.getUser().catch(() => null)
+  const perms = user ? (user.permissions != null ? user.permissions : 0) : null
+  const parts = item._seerrParts || []
+  const open = (is4k) => parts.some((p) => isPartRequestable(p, is4k))
+  const idle = { ...idleSeerr(), displayName: seerr.displayName }
+  if (!seerrApi.canRequestMovies(perms) || !(open(false) || (seerrApi.canRequest4kMovies(perms) && open(true)))) return idle
+  const picks = seerrApi.hasAdvancedRequestPermission(perms)
+  const [quota, servers] = await Promise.all([
+    user.id != null ? seerrApi.getUserQuota(user.id).catch(() => null) : null,
+    picks ? seerrApi.getRadarrServers().catch(() => null) : null,
+  ])
+  return {
+    ...idle,
+    showsRequest: true,
+    offersRequest: true,
+    requestLabel: $L('Request Collection'),
+    collectionRequest: { parts, permissions: perms, quota: (quota && quota.movie) || null, servers: picks && Array.isArray(servers) ? servers : null },
+  }
+}
+
 const loadSeerrSide = async (item, showsSection) => {
   const seerr = await Promise.resolve(checkSeerr()).catch(() => null)
   if (!seerr || !seerr.available || item.Type === 'Person') return idleSeerr()
+  if (item._seerrMediaType === 'collection') return collectionOverlay(item, seerr)
   const target = await resolveTarget(item)
   if (!target.mediaId) return { ...idleSeerr(), displayName: seerr.displayName }
   const mediaType = target.mediaType
@@ -157,17 +173,17 @@ const loadSeerrSide = async (item, showsSection) => {
   const showsRecommendations = showsSection('seerrRecommendations')
   const showsSimilar = showsSection('seerrSimilar')
   const [recs, similar] = await Promise.all([
-    showsRecommendations ? pages(isTv ? seerrApi.getTvRecommendations : seerrApi.getMovieRecommendations, target.mediaId) : [],
-    showsSimilar ? pages(isTv ? seerrApi.getTvSimilar : seerrApi.getMovieSimilar, target.mediaId) : [],
+    showsRecommendations ? firstPage(isTv ? seerrApi.getTvRecommendations : seerrApi.getMovieRecommendations, target.mediaId) : [],
+    showsSimilar ? firstPage(isTv ? seerrApi.getTvSimilar : seerrApi.getMovieSimilar, target.mediaId) : [],
   ])
-  const recommendationCards = recs.slice(0, 20).map(normalizeMediaItem)
+  const recommendationCards = recs.filter((r) => !hiddenSeerrItem(r)).slice(0, 20).map(normalizeMediaItem)
   const keyOf = (card) => {
     const raw = card._seerrRaw || {}
     return raw.mediaId == null ? null : `${raw.mediaType}:${raw.mediaId}`
   }
   const shown = {}
   recommendationCards.forEach((c) => (shown[keyOf(c)] = true))
-  const similarCards = similar.map(normalizeMediaItem).filter((c) => keyOf(c) == null || !shown[keyOf(c)]).slice(0, 20)
+  const similarCards = similar.filter((r) => !hiddenSeerrItem(r)).map(normalizeMediaItem).filter((c) => keyOf(c) == null || !shown[keyOf(c)]).slice(0, 20)
   const providers = providersFor(details, streamingRegion(userData, publicSettings))
   const pieces = {
     chips: showsSection('seerrGenresTags') && chipCount(details) > 0,

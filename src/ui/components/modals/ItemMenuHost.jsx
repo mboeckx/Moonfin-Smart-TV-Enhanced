@@ -1,6 +1,5 @@
-import { createMemo, onCleanup } from 'solid-js'
+import { Show, createMemo, createSignal, lazy, onCleanup } from 'solid-js'
 import { activeElement } from '@solidtv/solid'
-import DetailModals from './DetailModals.jsx'
 import { router } from '../../../app/router.js'
 import { focusActivePage } from '../../../state/pages.js'
 import { getStore } from '../../../state/store.js'
@@ -13,6 +12,9 @@ import { detailTokens } from '../../../pages/Details/modern/tokens.js'
 // Details opens its own, which can also take a title out of the collection or playlist on screen.
 let host = null
 
+// The details page's dialogs load with the first menu, or in the background once Home has shown.
+export const DetailModals = lazy(() => import('./DetailModals.jsx'))
+
 // Whether the menu opened: false when the item offers nothing, so the hold can act as a press.
 export const openItemMenu = (item, options) => (host && item ? host(item, options || {}) : false)
 
@@ -21,7 +23,9 @@ let artworkHost = null
 export const openArtworkFor = (item) => (artworkHost && item ? artworkHost(item) : false)
 
 export default function ItemMenuHost() {
+  const [used, setUsed] = createSignal(false)
   let modals = null
+  let waiting = null
   let back = null
   const tokens = createMemo(() => detailTokens())
   const open = (it) => {
@@ -31,8 +35,8 @@ export default function ItemMenuHost() {
   const page = {
     open,
     // The title's page opens and starts it, so Back from the player lands there.
-    playCard: (it) => {
-      const [path, data] = playRoute(it)
+    playCard: (it, fromStart) => {
+      const [path, data] = playRoute(it, fromStart)
       router.to(path, data)
     },
     removeCard: () => Promise.resolve(),
@@ -45,7 +49,14 @@ export default function ItemMenuHost() {
     },
   }
   host = (item, options) => {
-    if (!modals) return false
+    if (!modals) {
+      const from = activeElement()
+      // Opened once the dialogs are in, unless the viewer has moved on.
+      waiting = () => activeElement() === from && host(item, options)
+      setUsed(true)
+      if (!modals) return true
+      waiting = null
+    }
     const user = getStore().user
     back = activeElement()
     const opened = modals.openItemMenu(item, { ...options, isAdmin: !!(user && user.Policy && user.Policy.IsAdministrator) })
@@ -53,7 +64,13 @@ export default function ItemMenuHost() {
     return opened
   }
   artworkHost = (item) => {
-    if (!modals) return false
+    if (!modals) {
+      const from = activeElement()
+      waiting = () => activeElement() === from && artworkHost(item)
+      setUsed(true)
+      if (!modals) return true
+      waiting = null
+    }
     back = null
     modals.openArtwork(item)
     return true
@@ -62,5 +79,15 @@ export default function ItemMenuHost() {
     host = null
     artworkHost = null
   })
-  return <DetailModals ref={(h) => (modals = h)} page={page} tokens={tokens()} />
+  const ready = (h) => {
+    modals = h
+    if (waiting) setTimeout(() => waiting && waiting(), 0)
+  }
+  return (
+    <view>
+      <Show when={used()}>
+        <DetailModals ref={ready} page={page} tokens={tokens()} />
+      </Show>
+    </view>
+  )
 }

@@ -8,6 +8,7 @@ import { getStore } from '../state/store.js'
 import { MSDF_CHARS } from './msdfChars.js'
 import { MSDF_GAPS } from './msdfGaps.js'
 import { assetUrl } from '../utils/assetUrl.js'
+import { spacedLength } from './letterSpacing.js'
 
 // A plain object: Chrome 38's native Set won't take a string to iterate.
 const covered = {}
@@ -72,6 +73,8 @@ const displayFaces = () => {
   return name !== bodyFontName() && FONT_FACES[name] ? name : null
 }
 export const hasDisplayFace = () => !!displayFaces()
+// The pixel face draws at 60 percent wherever text is set in it.
+export const fontScale = (font) => (font === 'eightbit' || font === 'eightbit-web' ? 0.6 : 1)
 const faceCovers = (family, str) => {
   const gaps = MSDF_GAPS[THEME_TTF[family]]
   if (!gaps || !str) return true
@@ -245,7 +248,7 @@ export const textWidth = (text, size, weight = 'regular') => {
   let w = str.length * size * 0.55
   if (measureCtx) {
     measureCtx.font = `${size}px measure-${family || weight}, sans-serif`
-    w = measureCtx.measureText(str).width + (family && !named ? themeSpacing() * str.length : 0)
+    w = measureCtx.measureText(str).width + (family && !named ? themeSpacing() * spacedLength(str) : 0)
   }
   widthCache.set(key, w)
   if (widthCache.size > 4000) widthCache.delete(widthCache.keys().next().value)

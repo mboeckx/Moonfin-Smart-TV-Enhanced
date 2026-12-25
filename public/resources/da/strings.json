@@ -760,7 +760,7 @@
     "4K": "4K",
     "Admin Controls": "Administratorkontroller",
     "Album": "Album",
-    "Banner": "Banner",
+    "Media bar style": "Banner",
     "Cache": "Cache",
     "Cancel Recording?": "Vil du annullere optagelsen?",
     "Cancel Series Recording?": "Vil du annullere serieoptagelse?",
@@ -831,7 +831,7 @@
     "Series Recordings": "Serie optagelser",
     "Show Clock": "Vis ur",
     "Show Description on Pause": "Vis beskrivelse på pause",
-    "Show Libraries in Toolbar": "Vis biblioteker i værktøjslinjen",
+    "Show Libraries Button": "Vis biblioteker i værktøjslinjen",
     "Show Media Details": "Vis mediedetaljer",
     "Show More": "Vis mere",
     "Sign In": "Log ind",
@@ -1200,5 +1200,10 @@
     "This theme couldn't be loaded.": "Dette tema kunne ikke indlæses.",
     "Syncing playback to {groupName}": "Synkroniserer afspilning til {groupName}",
     "SyncPlay Group": "SyncPlay gruppe",
-    "Options": "Indstillinger"
+    "Options": "Indstillinger",
+    "Replay": "Afspil igen",
+    "Born {date}": "Født {date}",
+    "Died {date}": "Død {date}",
+    "Age {age}": "Alder {age}",
+    "Track {number}": "Spor {number}"
 }

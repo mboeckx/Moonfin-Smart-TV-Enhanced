@@ -41,6 +41,9 @@ const BACKINGS = ['#000000bf', '#00000059', '#08090bf5', '#08090be0']
 // The scrim alphas the detail styles draw at, for the blur settings a user can pick.
 const SCRIM_ALPHAS = [0, 0.16, 0.32, 0.4, 0.64, 0.8, 0.5, 0.75, 1]
 
+// Glass and 8-bit Hero draw their focus glow around every focused card.
+const GLOWS = ['glass', '8bit_hero']
+
 // What the built-ins drew when ui/theme.js, home/look.js, TopBar.jsx and the detail styles' black
 // scrims had these values fixed.
 const before = (id, t) => {
@@ -48,7 +51,7 @@ const before = (id, t) => {
   return {
     focusRing: 4,
     cardScale: 1.05,
-    cardGlow: [],
+    cardGlow: GLOWS.includes(id) ? t.cardGlow : [],
     navFill: spec.transparentNavbarSurface ? CLEAR : GRAY,
     navOverlay: GRAY,
     pillFill: spec.isGlass ? '#ffffff14' : spec.transparentNavbarSurface ? CLEAR : GRAY,
@@ -81,7 +84,8 @@ for (const id of BUILT_INS) {
   assert.equal(t.id, id)
   assert.equal(t.navSurface, SURFACES[id], `${id} navSurface`)
   assert.equal(t.cardFocusScale, null, `${id} focusScale`)
-  assert.equal(t.cardFocusEffect, 'ring', `${id} focusEffect`)
+  assert.equal(t.cardFocusEffect, GLOWS.includes(id) ? 'glow' : 'ring', `${id} focusEffect`)
+  assert.equal(t.cardGlow.length > 0, GLOWS.includes(id), `${id} glow`)
   assert.deepEqual(now(t), before(id, t), id)
   // The card ring is 4px for every built-in's width (2, 1.4, 2 and 3).
   assert.equal(t.focusRing, 4)
@@ -112,8 +116,11 @@ const moonfin = use('moonfin')
 for (const a of SCRIM_ALPHAS) assert.equal(moonfin.scrimA(a), `#000000${alphaHex(a)}`)
 
 // Fonts: the built-ins keep their faces and only 8-bit Hero's pixel face draws at 0.6.
-assert.equal(use('moonfin').textScale, 1)
-assert.equal(use('8bit_hero').textScale, 0.6)
+const scales = () => [text.fontScale(text.displayFont()), text.fontScale(text.uiFont())]
+use('moonfin')
+assert.deepEqual(scales(), [1, 1])
+use('8bit_hero')
+assert.deepEqual(scales(), [0.6, 0.6])
 assert.equal(text.uiFont('regular'), 'eightbit')
 
 // A community theme: Moonfin's fields with the ones under test changed.
@@ -203,7 +210,7 @@ assert.equal(text.fontFor('Hello', 'bold'), 'archivo-narrow-bold')
 assert.equal(text.fontFor('Ā', 'regular'), 'archivo-narrow-web')
 assert.equal(text.displayFont('bold'), 'archivo-narrow-bold')
 assert.equal(text.themeSpacing(), 0)
-assert.equal(theme().textScale, 1)
+assert.deepEqual(scales(), [1, 1])
 assert.deepEqual(text.faceMetrics('archivo-narrow-medium-web'), { asc: 1.035, desc: 0.312, sdfAsc: 1.035, shift: 0 })
 assert.equal(text.cssShift(24, 'archivo-narrow-bold'), 0)
 assert.deepEqual(themeFonts('ArchivoNarrow'), [])
@@ -218,8 +225,24 @@ community('archivo_body', { fontFamily: 'NeonPulseDisplay', bodyFontFamily: 'Arc
 use('archivo_body')
 assert.equal(text.uiFont('regular'), 'archivo-narrow')
 assert.equal(text.displayFont('bold'), 'neon-display-bold')
+// The 0.6 scale goes only to text set in the pixel face, titles or body.
+const { dialogTitleLook, rowLook, settingsFaces } = await import('../ui/components/settings/faces.js')
 community('pixel_body', { bodyFontFamily: 'EightBitHero' })
-assert.equal(use('pixel_body').textScale, 0.6)
+use('pixel_body')
+assert.deepEqual(scales(), [0.6, 0.6])
+community('pixel_titles', { fontFamily: 'EightBitHero', bodyFontFamily: 'ArchivoNarrow' })
+use('pixel_titles')
+assert.deepEqual(scales(), [0.6, 1])
+assert.equal(settingsFaces(false, 'Store').titleSize, 36.73 * 0.6)
+assert.equal(settingsFaces(true, 'Store').titleSize, 36.73)
+assert.equal(settingsFaces(false, '映画').titleSize, 36.73)
+assert.equal(dialogTitleLook('映画').size, 30.05)
+community('pixel_body_only', { fontFamily: 'NeonPulseDisplay', bodyFontFamily: 'EightBitHero' })
+use('pixel_body_only')
+assert.deepEqual(scales(), [1, 0.6])
+assert.equal(settingsFaces(false, 'Store').sectionSize, 20.03 * 0.6)
+assert.equal(settingsFaces(true, 'Store').bubbleSize, 18.37)
+assert.equal(rowLook(true), null)
 community('unknown_font', { fontFamily: 'Comic Sans' })
 use('unknown_font')
 assert.equal(text.uiFont('regular'), 'roboto')
