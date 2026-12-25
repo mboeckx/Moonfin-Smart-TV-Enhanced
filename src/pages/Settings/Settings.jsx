@@ -635,6 +635,14 @@ export default function Settings(props) {
     if (!stop) return { x: 80, y: 250, w: 681, h: 67 }
     return { x: colX() + stop.x, y: colY() + 93.5 + stop.y - listRef.getScroll(), w: stop.w, h: stop.h }
   }
+  // The field the on-screen keyboard types into, where it sat when the keyboard opened. While it's
+  // open the column moves up as far as the keys would cover the field, keeping 24px clear.
+  const [kbField, setKbField] = createSignal(null)
+  const kbLift = () => {
+    const r = kbField()
+    if (!r || !kb || !kb.top) return 0
+    return Math.max(0, Math.min(r.y - 24, r.y + r.h + 24 - kb.top()))
+  }
   const onKeyboardChange = (text) => {
     const o = kbOpts
     const value = o && o.maxLength ? String(text).slice(0, o.maxLength) : String(text)
@@ -646,6 +654,7 @@ export default function Settings(props) {
     const o = kbOpts || {}
     const from = kbFrom()
     kbOpts = null
+    setKbField(null)
     if (submitted && o.done) o.done(o.value || '')
     if (from === 'search') {
       if (key === 'down') focusList(null)
@@ -676,6 +685,7 @@ export default function Settings(props) {
     }
     setZone('keyboard')
     kb.open({ value: kbOpts.value, purpose: o.purpose || 'text', password: !!o.secret, maxLength: o.maxLength, recents: [] })
+    setKbField(o.rect || fieldRect())
     kb.setFocus()
   }
 
@@ -912,7 +922,7 @@ export default function Settings(props) {
   const overlayView = () => (isOverlay(current()) ? current() : null)
   // The list column: the screen, the copy of the one being left, and the pickers over them.
   const column = (x, y, corners) => (
-    <view x={x} y={y} width={COLUMN_W} height={colH()} clipping>
+    <view x={x} y={y - kbLift()} width={COLUMN_W} height={colH()} clipping>
       <view width={COLUMN_W} height={colH()} borderRadius={corners} color={p().column} />
       <view width={COLUMN_W} height={colH()} borderRadius={corners} color={p().page} />
       <SettingsList
