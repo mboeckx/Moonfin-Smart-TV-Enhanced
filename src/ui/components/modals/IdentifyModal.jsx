@@ -57,6 +57,8 @@ export default function IdentifyModal(props) {
       return { ...b, color: on || b.primary ? theme().accent : '#ffffff1a', bw: 1, bc: on ? '#ffffffff' : '#00000000', a: b.dim ? 0.7 : 1 }
     })
   })
+  // While a field types, the dialog moves to the top of the screen so the keyboard doesn't cover it.
+  const top = () => (editing() ? 32 : laid().y)
   const rings = () => boxes().filter((b) => b.kind === 'row')
   const frames = () => boxes().filter((b) => b.kind !== 'row')
 
@@ -129,7 +131,7 @@ export default function IdentifyModal(props) {
       const opened = openNativeInput({
         value,
         maxLength,
-        rect: { x: laid().x + f.x, y: laid().y + f.y, w: f.w, h: f.h },
+        rect: { x: laid().x + f.x, y: top() + f.y - scroll(), w: f.w, h: f.h },
         onChange: (text) => setField(field, text),
         onClose: (submitted) => onKeyboardClose(submitted),
       })
@@ -209,7 +211,7 @@ export default function IdentifyModal(props) {
       onKeyPress={() => true}
     >
       <view width={1920} height={1080} color="#00000099" />
-      <view x={laid().x} y={laid().y} width={laid().w} height={laid().h}>
+      <view x={laid().x} y={top()} width={laid().w} height={laid().h}>
         <view width={laid().w} height={laid().h} borderRadius={24} color="#00000000" shadow={{ color: shadowColor('#00000066'), x: 0, y: 8, blur: 32, spread: 0 }} />
         <view width={laid().w} height={laid().h} borderRadius={24} color="#1e1e28f7" border={{ width: 1, color: hex('#ffffff1f') }} />
         <view x={24} y={1} width={laid().w - 48} height={1} color="#ffffff14" />
