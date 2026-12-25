@@ -1,6 +1,6 @@
 import $L from '../../services/i18n.js'
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js'
-import { Dynamic } from '@solidtv/solid'
+import { Dynamic, activeElement } from '@solidtv/solid'
 import ActionButtons from '../../ui/components/details/ActionButtons.jsx'
 import TabBar from '../../ui/components/details/TabBar.jsx'
 import TabCells from '../../ui/components/details/TabCells.jsx'
@@ -27,11 +27,11 @@ import { formatDetailReleaseDate } from '../../utils/dateFormat.js'
 import { formatDuration, getBackdropId, getImageUrl, getLogoUrl } from '../../utils/helpers.js'
 import { formatFileSize } from '../../utils/formatFileSize.js'
 import { fetchUpcomingEpisode, formatUpcomingEpisode } from '../../utils/upcomingEpisode.js'
-import { personCalendarDate, splitFilmography } from '../../utils/personCredits.js'
+import { personDateLines, splitFilmography } from '../../utils/personCredits.js'
 import { isRatableItemType, normalizeRatingStyle, ratingIntervalsOn } from '../../utils/personalRating.js'
 import { isKidsMode, kidsModeSettings } from '../../utils/kidsMode.js'
 import { sectionVisibility } from '../../utils/detailSectionLayout.js'
-import { cleanOverview } from '../../utils/overviewText.js'
+import { cleanOverview, detailTagline } from '../../utils/overviewText.js'
 import { scrimFor, scrimSrc } from '../../utils/scrimImage.js'
 import { pickEpisodePlayTarget, shouldResumeTarget } from '../../utils/episodePlayTarget.js'
 import { collectionPlayTarget, collectionQueue } from '../../utils/collectionPlayback.js'
@@ -47,8 +47,8 @@ import { sideNavRoom, navOnLeft, theme } from '../../ui/theme.js'
 import { router } from '../../app/router.js'
 import { focusNav } from '../../app/focus.js'
 import { usePage } from '../../app/PageStack.jsx'
-import { COLLECTION_ITEM_TYPES, IDENTIFIABLE_TYPES, getMediaBadges, hidesMediaDescription, splitCastAndCrew } from './detailsMedia.js'
-import { backdropIntervalMs, createBackdropCycler, detailBackdropUrls, glassBackdropUrl } from './detailsBackdropCycle.js'
+import { COLLECTION_ITEM_TYPES, IDENTIFIABLE_TYPES, getMediaBadges, hidesMediaDescription, seriesThumbUrl, splitCastAndCrew } from './detailsMedia.js'
+import { backdropIntervalMs, borrowedBackdropUrl, createBackdropCycler, detailBackdropUrls, glassBackdropUrl } from './detailsBackdropCycle.js'
 import { shuffled } from '../../utils/shuffled.js'
 import { orderItemsByIds } from './collectionPlaylist.js'
 import { collectionTitles, mergeCollectionWithMissing } from './seerrMissingCollectionItems.js'
@@ -65,11 +65,13 @@ import {
   loadMoreCollectionItems,
   loadRecord,
   loadReviews,
+  loadPersonCredits,
   peopleOf,
   readCollectionTitles,
 } from './load.js'
 import { idleSeerr, loadSeerrOverlay } from './seerr.js'
 import { isSeerrOnlyItem } from '../../utils/seerrTarget.js'
+import { seerrPersonCards } from './seerrPersonCredits.js'
 import { copyKey } from '../../utils/mergedCopies.js'
 import { pickCopy } from '../../ui/components/modals/MergedCopyPicker.jsx'
 import { loadServerCopies } from './serverCopies.js'
@@ -82,7 +84,7 @@ import { canClaimItem, claimRecording, lookupOwners, onRecordingOwners, ownersCo
 import { canManageLiveTv } from '../../utils/liveTvLibrary.js'
 import { loadBookSeries } from '../../ui/components/books/bookLibraryData.js'
 import { loadSeerrOnlyRecord, seerrOnlyOverlay } from '../Seerr/seerrOnly.js'
-import { layoutHero, contentLeft, overviewHeight, PAD_BOTTOM, SCREEN_W, PAD_RIGHT, ratingEntries } from './modern/hero.js'
+import { layoutHero, contentLeft, overviewHeight, PAD_BOTTOM, SCREEN_W, PAD_RIGHT, ratingEntries, ratingRowStyle } from './modern/hero.js'
 import { metaPieces, ratingValues } from './modern/meta.js'
 import { detailEndsAt, detailRuntimeTicks } from './detailRuntime.js'
 import { actionRow } from './modern/actions.js'
@@ -91,17 +93,24 @@ import { detailTokens } from './modern/tokens.js'
 import { autoView, rememberPlaylistPrefs, rememberPlaylistSort, savedPlaylistSort } from '../../utils/playlistSortMemory.js'
 import { PLAYED_ALL, PLAYLIST_SORT_ORDER, PLAYLIST_SORT_RANDOM, SORT_DIR_ASC, sortAndFilterPlaylistTracks, sortLabel } from '../../utils/playlistSortFilter.js'
 import { scrollFor } from './modern/scroll.js'
-import { drawsMinimalist } from './minimalist/minimalistRules.js'
 import { drawsStage } from './stage/stageRules.js'
-import { drawsMarquee, marqueeSeasonEpisodes, setMarqueeOpenOn } from './marquee/marqueeRules.js'
+import { seerrSeasonCards } from './stage/stops.js'
+import { marqueeSeasonEpisodes, setMarqueeOpenOn } from './marquee/marqueeRules.js'
+import { frostSeason } from './frost/frostRules.js'
+import { seasonPageId } from './nouveau/nouveauSeasons.js'
 import { STYLES, MODALS } from './parts.js'
+import { detailSettingsStyle, detailsTree, personTree } from '../../state/themeTrees.js'
+import { pickScreen, routeType } from './screenPick.js'
 import { detailOriginalTitleSubtitle, eligibleOriginalTitle, formatInlineTitle } from '../../utils/originalTitle.js'
+import { backdropBlur } from './stage/page.jsx'
+import { seasonEpisodeCode } from '../../utils/episodeLabel.js'
 
 // Every item type opens here, people, albums and artists included. Modern draws on this page, and
 // the other styles draw in their own components (parts.js) from what it loads and works out.
 // `mediatype` marks a title only Seerr knows, `bookSeries` keys the book series the page carries,
-// `server` holds another server's item, and `quickLook` comes with onQuickLookClose() and
-// onQuickLookFull(pick) when Quick Look's drawer holds the page.
+// `server` holds another server's item. When Quick Look's drawer holds the page, `quickLook` comes with
+// onQuickLookClose() and onQuickLookFull(pick), and `parked` is set while the drawer is put away behind
+// another screen.
 // The fades blend the art into the theme's background, and the vignette is in the theme's scrim color.
 const SCRIM = scrimFor((key) => {
   const [rgb, page] = key.split('|')
@@ -116,6 +125,13 @@ const VIEW_H = 1080
 // Longest the action row waits for the loads that add its buttons.
 const ACTIONS_WAIT_MS = 250
 const NO_SEASONS = new Map()
+// The width each style draws the logo at (logoAt), 400 where it isn't listed. The probe asks for the
+// picked style's, so the logo it draws is the same download.
+const LOGO_W = { v6: 700, v7: 800, v10: 700, layout: 700 }
+// Quick Look and Frost draw no logo, so they skip the probe.
+const NO_LOGO = { v8: true, v9: true }
+// The pages that draw reviews. The rest never fetch them.
+const DRAWS_REVIEWS = { v1: true, v2: true, v3: true, v4: true, v6: true, v10: true, layout: true }
 const ARTWORK_TYPES = ['Movie', 'Episode', 'Series', 'Season', 'Audio', 'MusicAlbum', 'BoxSet', 'Folder', 'CollectionFolder', 'UserView', 'Genre', 'MusicGenre']
 const EMPTY_HERO = { rects: [], imgs: [], texts: [] }
 const NO_OV = { show: false, x: 0, y: 0, text: '', font: 'roboto', box: null }
@@ -130,6 +146,11 @@ const PAGE_H = 100000
 
 // hero.js marks the tagline's italics with [i] tags, and this renderer takes a font style instead.
 const plain = (tx) => (tx.rich ? String(tx.text).replace(/^\[i\]/, '').replace(/\[\/i\]$/, '') : tx.text)
+// A show always has Trailer, which searches for one, and so does a movie where the server can look one up.
+const offersTrailer = (it) =>
+  isSeerrOnlyItem(it)
+    ? (it.RemoteTrailers || []).length > 0
+    : it.LocalTrailerCount > 0 || (it.RemoteTrailers || []).length > 0 || it.Type === 'Series' || (it.Type === 'Movie' && searchesForTrailer(it, getServerType()))
 
 export default function Details(props) {
   const store = getStore()
@@ -168,27 +189,26 @@ export default function Details(props) {
   let seerrPoll = null
   // A title opened to play (a card menu's Play, Default Action Play, a Smart Hub tile) starts once
   // its record and the lists it plays from are in, as its own Play or Resume would, and stays under
-  // the player, so Back lands here. It plays once per page.
+  // the player, so Back lands here. It plays once per page, from the top when `resume` is false.
   let autoPlay = Boolean(props.autoPlay)
   // The record is asked for before the page builds, which takes a TV a few hundred ms of its own.
   let early = props.mediatype ? null : { id: props.id, rec: loadRecord(props.id, props.card, props.server) }
   const modal = (name, ...args) => (modals && modals[name] ? modals[name](...args) : undefined)
   const settings = () => kidsModeSettings(all())
 
-  // Which style draws this item. Every style but Classic hands a playlist to Modern, and a style
-  // with no component falls back to Modern too.
-  const styleOf = (it) => {
-    const st = settings().detailScreenStyle
-    // Quick Look draws its drawer only for what Stage draws, and its full page is Modern.
-    if (props.quickLook) return STYLES.v8 ? 'v8' : 'v2'
-    if (st === 'v8') return 'v2'
-    if (st === 'v2' || (it && it.Type === 'Playlist' && st !== 'v1' && st !== 'v10')) return 'v2'
-    // Minimalist hands what it doesn't draw to Spotlight, and Stage, Premiere and Frost to Modern.
-    if (it && st === 'v5' && !drawsMinimalist(it.Type)) return STYLES.v3 ? 'v3' : 'v2'
-    if (it && (st === 'v6' || st === 'v7' || st === 'v9') && !drawsStage(it.Type)) return 'v2'
-    if (it && st === 'v10' && !drawsMarquee(it.Type)) return 'v2'
-    return STYLES[st] ? st : 'v2'
-  }
+  // Which style draws this item (screenPick.js). Before the record loads, the route's type picks it,
+  // so a person or an album doesn't open on one screen and then swap to another.
+  const knownType = routeType(page && page.entry.route.path, props.mediatype)
+  const styleOf = (it) =>
+    pickScreen({
+      type: it ? it.Type : knownType,
+      style: settings().detailScreenStyle,
+      quickLook: Boolean(props.quickLook),
+      kids: isKidsMode(all()),
+      detailsTree: Boolean(detailsTree(all())),
+      personTree: Boolean(personTree(all())),
+      has: (st) => Boolean(STYLES[st]),
+    })
   const pickStyle = (it) => {
     const st = styleOf(it)
     if (st !== untrack(style)) {
@@ -208,6 +228,7 @@ export default function Details(props) {
     m.pickedSeason = null
     m.seasonExtras = {}
     m.seriesEpisodesRead = false
+    m.openSeasons = null
     // Marquee's picks are the episodes and seasons it has read in full (pickView). The one its strip
     // last acted on gets the modals' answers.
     m.picks = {}
@@ -232,6 +253,7 @@ export default function Details(props) {
     m.companies = null
     m.upcoming = ''
     m.logo = null
+    m.personBackdrop = ''
     m.collection = {}
     m.activeTab = null
     m.settled = false
@@ -369,9 +391,13 @@ export default function Details(props) {
     }, 0)
 
     const showsSection = sectionVisibility(s.hiddenDetailSectionsTv)
-    // Minimalist, Quick Look and Frost never draw the collections a title belongs to, so the scan
-    // for them is skipped there.
-    ctx.wantsCollections = !props.quickLook && showsSection('collections') && ['v5', 'v9'].indexOf(styleOf(item)) < 0
+    // Quick Look and the kids screen never draw the collections a title belongs to, and Minimalist
+    // only outside Kids Mode, so the scan for them is skipped there.
+    const sty = styleOf(item)
+    ctx.screen = sty
+    ctx.wantsCollections = !props.quickLook && showsSection('collections') && sty !== 'kids' && !(sty === 'v5' && isKidsMode(s))
+    // Marquee finds a book's series itself when the page wasn't opened from it.
+    ctx.wantsBookSeries = sty === 'v10' && !m.bookSeries
     // The ratings line, and a show's next episode badge, come in with the rest rather than a moment after.
     let lateLines = item.Type === 'Series' ? 2 : 1
     const lateLineIn = () => {
@@ -379,8 +405,13 @@ export default function Details(props) {
       m.ratingsDone = true
       maybeSettle(ctx)
     }
+    loadPersonCredits(item, showsSection).then((credits) => {
+      if (!ctx.alive() || !credits) return
+      m.lists.seerrCredits = credits
+      paintSoon()
+    })
     const jobs = [
-      (isSeerrOnlyItem(item) ? Promise.resolve(ctx.set({ playListsLoaded: true })) : loadLists(item, ctx)).then(() => maybeSettle(ctx)),
+      (isSeerrOnlyItem(item) ? Promise.resolve(ctx.set({ playListsLoaded: true, collectionItems: item._seerrTitles || [] })) : loadLists(item, ctx)).then(() => maybeSettle(ctx)),
       loadSeerrOverlay(item, showsSection)
         .then(withDownloads)
         .then((seerr) => {
@@ -397,7 +428,7 @@ export default function Details(props) {
         paintSoon()
         lateLineIn()
       }),
-      loadReviews(item).then((r) => ctx.set({ reviews: r || [] })),
+      DRAWS_REVIEWS[sty] ? loadReviews(item).then((r) => ctx.set({ reviews: r || [] })) : Promise.resolve(),
       loadEpisodeRatings(item).then((r) => ctx.set({ episodeRatings: r })),
       loadStudios(item).then((c) => {
         if (!ctx.alive()) return
@@ -417,6 +448,8 @@ export default function Details(props) {
       }),
     ]
     await Promise.all(jobs.map((j) => j.catch((e) => console.error('[details]', e))))
+    // A page that moved on to another title keeps that title's flags as they are.
+    if (!ctx.alive()) return
     m.seerrDone = true
     m.ratingsDone = true
     maybeSettle(ctx)
@@ -425,7 +458,7 @@ export default function Details(props) {
   // in this page's place. It doesn't when the page was opened to play, in Quick Look, for a title only
   // in Seerr, or from a page that's no longer on top. A card naming its show and season goes at once.
   const marqueeRedirect = (it) => {
-    if (props.autoPlay || props.quickLook || props.mediatype || settings().detailScreenStyle !== 'v10') return false
+    if (props.autoPlay || props.quickLook || props.mediatype || detailSettingsStyle(settings()) !== 'v10') return false
     const seasonId = it.Type === 'Season' ? it.Id : it.Type === 'Episode' ? it.SeasonId : null
     if (!it.SeriesId || !seasonId || (page && getActivePage() !== page)) return false
     setMarqueeOpenOn({ seriesId: it.SeriesId, seasonId, episodeId: it.Type === 'Episode' ? it.Id : null })
@@ -437,7 +470,7 @@ export default function Details(props) {
     if (!autoPlay || !it || isSeerrOnlyItem(it)) return
     autoPlay = false
     if (props.onAutoPlayed) props.onAutoPlayed()
-    if (it.UserData && it.UserData.PlaybackPositionTicks > 0) playOwn(true)
+    if (props.resume !== false && it.UserData && it.UserData.PlaybackPositionTicks > 0) playOwn(true)
     else play()
   }
   const maybeSettle = (ctx) => {
@@ -478,7 +511,7 @@ export default function Details(props) {
       .catch(() => null)
   }
   const loadUpcoming = (item) => {
-    if (item.Type !== 'Series' && item.Type !== 'Season') return Promise.resolve('')
+    if (item.Type !== 'Series') return Promise.resolve('')
     return fetchUpcomingEpisode({ item, settings: settings(), serverUrl: m.srv, serverToken: m.token })
       .then((res) => formatUpcomingEpisode(res) || '')
       .catch(() => '')
@@ -541,14 +574,21 @@ export default function Details(props) {
   // The backdrop and its scrim. Modern's blur setting only sets how dark the scrim is.
   const backLayers = (it, s) => {
     const isPerson = it.Type === 'Person'
-    const blur = Number(s.backdropBlurDetail != null ? s.backdropBlurDetail : 20)
+    const blur = backdropBlur(s)
     const opacity = Math.min(1, blur / 25)
     const scale = 0.3 + 0.7 * opacity
-    const urls = s.detailsBackdropEnabled !== false && !isPerson ? detailBackdropUrls(m.srv, it) : []
+    const themedPerson = isPerson && styleOf(it) === 'personLayout'
+    const shows = s.detailsBackdropEnabled !== false
+    let urls = shows && (!isPerson || themedPerson) ? detailBackdropUrls(m.srv, it) : []
+    // Most people have no backdrop, so a theme's person page borrows one and keeps it.
+    if (shows && themedPerson && !urls.length) {
+      if (!m.personBackdrop) m.personBackdrop = borrowedBackdropUrl(m.srv, m.lists.similar)
+      if (m.personBackdrop) urls = [m.personBackdrop]
+    }
     // Frost and Quick Look's drawer keep the first backdrop.
     const still = props.quickLook || styleOf(it) === 'v9'
     let back = backdropCycler.sync(still ? urls.slice(0, 1) : urls, s.detailsBackdropShuffle !== false, backdropIntervalMs(s.detailsBackdropIntervalMs))
-    if (it._externalBackdropUrl && s.detailsBackdropEnabled !== false) back = it._externalBackdropUrl
+    if (shows && it._externalBackdropUrl) back = it._externalBackdropUrl
     const t = theme()
     const shade = t.scrimA(opacity * (isPerson ? 0.4 : 0.8))
     const scrimUrl = scrimSrc(isPerson ? PERSON_SCRIM(t.pageRgb) : SCRIM(`${t.scrimRgb}|${t.pageRgb}`), scale)
@@ -573,7 +613,9 @@ export default function Details(props) {
     const t = it.Type
     const L = m.lists
     const tok = untrack(tokens)
-    const showsSection = sectionVisibility(s.hiddenDetailSectionsTv)
+    const shown = sectionVisibility(s.hiddenDetailSectionsTv)
+    // A collection only Seerr knows has nothing to play in order.
+    const showsSection = isSeerrOnlyItem(it) ? (id) => id !== 'playlistOrder' && shown(id) : shown
     const isPerson = t === 'Person'
     const server = m.srv
     const left = contentLeft(sideNavRoom(s))
@@ -599,7 +641,15 @@ export default function Details(props) {
     }))
     const collectionItems = t === 'BoxSet' ? collectionTitles(L.collectionItems, L.missingCollectionItems, s) : L.collectionItems
     const nextUp = showsSection('upNext') ? L.nextUp : []
+    const st = styleOf(it)
+    // Classic, Modern and Spotlight have no season picker, so a show's page takes the season it's on,
+    // Next Up's or else the first, for the season extras that follow the show's.
+    if (t === 'Series' && ['v1', 'v2', 'v3'].indexOf(st) >= 0) {
+      pickSeason(frostSeason(L.seasons.map((x) => x.IndexNumber), null, null, L.nextUp[0] && L.nextUp[0].ParentIndexNumber))
+    }
     const extras = showsSection('extras') ? L.extras.concat(L.seasonExtras) : []
+    // A show only Seerr knows lists Seerr's seasons in the library's place.
+    const seerrSeasons = seerrSeasonCards({ item: it, seerr: m.seerr, settings: s }).map((c) => ({ ...c.season, _seerrStatus: c.status }))
     const studios = showsSection('studios') ? it.Studios : undefined
     const studioCards = studioCardsFor(studios, studioLogoIndex(m.companies, server, m.token))
     const pl = m.pl
@@ -637,12 +687,7 @@ export default function Details(props) {
     const runtime = runtimeTicks ? formatDuration(runtimeTicks) : ''
     const endsAt = runtimeTicks ? detailEndsAt(it, runtimeTicks, L.episodes, s) : ''
     const ratingStyle = normalizeRatingStyle(s.personalRatingStyle)
-    const hasTrailer = isSeerrOnlyItem(it)
-      ? (it.RemoteTrailers || []).length > 0
-      : it.LocalTrailerCount > 0 ||
-        (it.RemoteTrailers && it.RemoteTrailers.length > 0) ||
-        t === 'Series' ||
-        (t === 'Movie' && searchesForTrailer(it, getServerType()))
+    const hasTrailer = offersTrailer(it)
     const user = store && store.user
     const admin = !!(user && user.Policy && user.Policy.IsAdministrator) && getServerType() === 'jellyfin'
     const hasUpNext = Boolean(nextUp[0])
@@ -652,28 +697,36 @@ export default function Details(props) {
     const anime = m.anime
     m.view = { s, ms }
 
-    const logoUrl = showsSection('logo') ? getLogoUrl(server, it, { maxWidth: 400, quality: 90 }) : null
-    if (logoUrl && (!m.logo || m.logo.url !== logoUrl)) {
-      m.logo = { url: logoUrl, w: 0, h: 0, failed: false }
-      setLogoProbe(logoUrl)
+    // One probe at the size the picked style draws. Another rendition keeps the shape, so its size
+    // follows from this one.
+    const probeUrl = showsSection('logo') && !NO_LOGO[st] ? getLogoUrl(server, it, { maxWidth: LOGO_W[st] || 400, quality: 90 }) : null
+    if (probeUrl && (!m.logo || m.logo.url !== probeUrl)) {
+      m.logo = { url: probeUrl, w: 0, h: 0, failed: false }
+      setLogoProbe(probeUrl)
     }
-    const logoLive = Boolean(logoUrl && m.logo && !m.logo.failed && !isPerson)
+    const logoAt = (max) => {
+      if (!probeUrl || !m.logo || m.logo.failed) return null
+      const w = Math.min(m.logo.w, max)
+      return { url: getLogoUrl(server, it, { maxWidth: max, quality: 90 }), w, h: m.logo.w ? (m.logo.h * w) / m.logo.w : 0 }
+    }
+    const logo400 = logoAt(400)
+    const logoUrl = logo400 ? logo400.url : null
+    const logoLive = Boolean(logoUrl && !isPerson)
     const isEpisode = t === 'Episode'
     // The logo box runs the full max width, as tall as the logo's shape asks up to the max height,
     // and the logo sits in it left aligned and centered, scaled to fit.
     let logo = null
     if (logoLive) {
-      const max = isEpisode ? { w: 522, h: 131 } : { w: 435, h: 109 }
-      const nw = m.logo.w
-      const nh = m.logo.h
+      const max = isEpisode ? { w: 522, h: 131 } : t === 'Season' ? { w: 218, h: 73 } : { w: 435, h: 109 }
+      const nw = logo400.w
+      const nh = logo400.h
       const boxH = nw ? Math.min(max.h, (max.w * nh) / nw) : 0
       const k = nw ? Math.min(max.w / nw, boxH / nh) : 0
-      logo = { url: m.logo.url, w: nw * k, h: nh * k, boxH }
+      logo = { url: logoUrl, w: nw * k, h: nh * k, boxH }
     }
-    const posterUrl = isPerson && it.ImageTags && it.ImageTags.Primary ? getImageUrl(server, it.Id, 'Primary', { maxHeight: 600, quality: 90 }) : null
-    const birth = isPerson ? personCalendarDate(it.PremiereDate) : null
+    const posterUrl = !isPerson ? null : it.ImageTags && it.ImageTags.Primary ? getImageUrl(server, it.Id, 'Primary', { maxHeight: 600, quality: 90 }) : it._externalPosterUrl || null
     const birthPlace = isPerson && showsSection('birthplace') && it.ProductionLocations && it.ProductionLocations.length ? it.ProductionLocations[0] : ''
-    const born = isPerson ? [birth ? birth.getFullYear() : null, birthPlace || null].filter(Boolean).join(' · ') : ''
+    const born = isPerson ? personDateLines(it.PremiereDate, it.EndDate).concat(birthPlace ? [birthPlace] : []).join(' · ') : ''
     const meta = isPerson
       ? []
       : metaPieces({
@@ -695,7 +748,7 @@ export default function Details(props) {
     const overviewText = cleanOverview(isPerson && !showsSection('biography') ? '' : it.Overview || '')
       .replace(/\s+/g, ' ')
       .trim()
-    const tagline = showsSection('tagline') && it.Taglines && it.Taglines[0]
+    const tagline = detailTagline(it, showsSection)
     m.claimable = canClaimItem(it, m.srv)
     const partyRoom = party.watchParty.state().room
     const actionInput = {
@@ -744,10 +797,10 @@ export default function Details(props) {
       sty.paint({
         item: it, settings: s, lists: L, tokens: tok, showsSection, server, left, backdropUrl: back, mediaSource: ms, tracks: m.tracks,
         supportsSelection, audioStreams, techChips, techSize, cast, crew, similar, filmography, parentCollections, collectionSections,
-        collectionItems, nextUp, extras, studios, studioCards, playlistTracks, playlistBar, runtime, runtimeTicks, endsAt, ratingStyle, hasTrailer,
-        admin, hideDescription, logoUrl, logoLive, logoSize: m.logo, posterUrl, born, birthPlace, meta, ratings, mdbRatings: m.ratings,
-        overviewText, tagline: tagline || '', seerr: m.seerr, upcoming: m.upcoming, actionInput, settled: m.settled,
-        bookSeriesItem: m.bookSeries, incomplete, anime,
+        collectionItems, nextUp, extras, seerrSeasons, studios, studioCards, playlistTracks, playlistBar, runtime, runtimeTicks, endsAt, ratingStyle, hasTrailer,
+        admin, hideDescription, logoUrl, logoLive, logoSize: logo400, logoAt, posterUrl, born, birthPlace, meta, ratings,
+        overviewText, tagline: tagline || '', seerr: m.seerr, seerrDone: m.seerrDone, upcoming: m.upcoming, actionInput, settled: m.settled,
+        bookSeriesItem: m.bookSeries, incomplete, anime, seerrCredits: L.seerrCredits,
       })
       return
     }
@@ -764,8 +817,10 @@ export default function Details(props) {
         avatar: posterUrl,
         seriesLabel: isEpisode && !logoLive && it.SeriesName ? it.SeriesName : '',
         logo,
+        seasonName: t === 'Season' && logoLive ? it.Name || '' : '',
         title: isEpisode || !logoLive ? formatInlineTitle((m.bookSeries ? m.bookSeries.Name : it.Name) || '', eligibleOriginalTitle(m.bookSeries || it), s.detailOriginalTitleMode) : '',
         originalSubtitle: detailOriginalTitleSubtitle((m.bookSeries ? m.bookSeries.Name : it.Name) || '', eligibleOriginalTitle(m.bookSeries || it), s.detailOriginalTitleMode, Boolean(logoLive && !isEpisode)),
+        version: supportsSelection && it.MediaSources.length > 1 && showsSection('versionBadge') ? ms.Name || $L('Default') : '',
         born,
         person: isPerson,
         meta,
@@ -774,7 +829,7 @@ export default function Details(props) {
         techSize,
         techChips,
         ratings,
-        ratingStyle: { labels: s.showRatingLabels !== false, badges: s.showRatingBadges !== false },
+        ratingStyle: ratingRowStyle(s),
         tagline: tagline || '',
         overview: overviewText,
         overviewExpanded: untrack(overviewExpanded),
@@ -793,12 +848,19 @@ export default function Details(props) {
 
     m.nextUp = nextUp[0] || null
     setUn(laid.upNext ? { show: true, x: laid.upNext.x, y: laid.upNext.y, card: upNextCard } : { show: false, x: 0, y: 0, card: null })
+    // Focus leaves an Up Next card that goes away, like once its episode has played.
+    if (!laid.upNext && untrack(zone) === 'upnext') backToActions()
 
     const contentW = SCREEN_W - PAD_RIGHT - left
     const tabData = {
       item: it, settings: s, showsSection, extras, supportsMediaSourceSelection: supportsSelection, mediaSource: ms,
-      collectionSections, seasons: L.seasons, episodes: L.episodes, personMovies: filmography ? filmography.movies : [],
-      personSeries: filmography ? filmography.series : [], albumTracks: L.albumTracks, artistAlbums: L.artistAlbums,
+      collectionSections, seasons: L.seasons.length ? L.seasons : seerrSeasons, episodes: L.episodes, personMovies: filmography ? filmography.movies : [],
+      seriesEpisodes: L.seriesEpisodes, nextUp: nextUp[0] || null, openSeasons: m.openSeasons,
+      personSeries: filmography ? filmography.series : [], personGuests: filmography ? filmography.guestAppearances : [],
+      personMusicVideos: filmography ? filmography.musicVideos : [], personAppearances: filmography ? filmography.appearances : [],
+      albumTracks: L.albumTracks, artistAlbums: L.artistAlbums,
+      seerrAppearances: L.seerrCredits && showsSection('seerrPersonAppearances') ? seerrPersonCards(L.seerrCredits.cast, false, s) : [],
+      seerrCrewCredits: L.seerrCredits && showsSection('seerrPersonCrew') ? seerrPersonCards(L.seerrCredits.crew, true, s) : [],
       collectionItems, cast, crew, studios, studioCards, chapters: showsSection('chapters') ? it.Chapters : undefined,
       similar, reviews: L.reviews, seerr: m.seerr, tracks: t === 'Playlist' ? playlistTracks : L.albumTracks,
       playlistItems: t === 'BoxSet' && !showsSection('playlistOrder') ? [] : L.playlistItems,
@@ -817,6 +879,9 @@ export default function Details(props) {
     setDl({ y: laid.heroBottom + 16, bars })
     const tabsY = laid.heroBottom + (bars.h ? 16 + bars.h : 0) + 23
     setTb({ tabs, x: left, y: tabsY, active, maxW: contentW })
+    if (!tabs.length && (untrack(zone) === 'tabs' || untrack(zone) === 'cells')) backToActions()
+    // Tabs take focus from a row Seerr has left empty, once it has answered.
+    if (m.seerrDone && !row.buttons.length && tabs.length && untrack(zone) === 'actions' && refs.actions && activeElement() === refs.actions) setTimeout(() => focusZone('actions'), 0)
     const contentTop = tabsY + 63 + 12
     const open = active ? tabContent(active, tabData) : { kind: 'none', cells: [], headings: [], height: 0 }
     setTc({ kind: open.kind, cells: open.cells || [], headings: open.headings || [], info: open.info || null, seerr: open.seerr || null, y: contentTop })
@@ -845,16 +910,17 @@ export default function Details(props) {
     return { kind: 'cells', cells: laid.cells, headings: laid.headings, height: laid.height }
   }
   const upNextCardFor = (ep, s) => {
-    const code = ep.ParentIndexNumber != null && ep.IndexNumber != null ? `S${ep.ParentIndexNumber}:E${ep.IndexNumber} - ` : ''
+    const code = seasonEpisodeCode(ep) ? `${seasonEpisodeCode(ep)} - ` : ''
     const label = `${$L('Next Up')} - ${code}${ep.Name || ''}`
     const overview = ep.Overview && !hidesMediaDescription(ep, s) ? ep.Overview : ''
-    const lines = overview ? Math.min(3, wrapLines(overview, 17, 'regular', 328).length) : 0
+    const lines = overview ? wrapLines(overview, 17, 'regular', 328, 3).length : 0
     const progress = ((ep.UserData && ep.UserData.PlayedPercentage) || 0) / 100
     const leftTicks = (ep.RunTimeTicks || 0) - ((ep.UserData && ep.UserData.PlaybackPositionTicks) || 0)
     const remaining = leftTicks > 0 ? $L('{time} remaining').replace('{time}', formatDuration(leftTicks)) : ''
     const footH = remaining ? 33 : progress > 0 ? 6 : 0
     const ovH = lines * 22.95
     const remW = remaining ? textWidth(remaining, 16) : 0
+    const still = { maxWidth: 400, quality: 80 }
     return {
       label,
       overview,
@@ -865,7 +931,7 @@ export default function Details(props) {
       remainingX: 24 + 328 - remW,
       barW: 328 - (remaining ? 17 + remW : 0),
       progress: Math.min(1, progress),
-      thumb: ep.ImageTags && ep.ImageTags.Primary ? getImageUrl(m.srv, ep.Id, 'Primary', { maxWidth: 400, quality: 80 }) : '',
+      thumb: (s.detailUseSeriesThumbnails && seriesThumbUrl(m.srv, ep, still)) || (ep.ImageTags && ep.ImageTags.Primary ? getImageUrl(m.srv, ep.Id, 'Primary', still) : ''),
       h: 1 + 62 + ovH + 17 + footH + 20 + 1,
     }
   }
@@ -881,7 +947,7 @@ export default function Details(props) {
     paintSoon()
   }
 
-  const isActive = () => (page ? page.active() : true)
+  const isActive = () => (page ? page.active() : !props.parked)
   // Behind another page, or the app behind another app.
   const outOfSight = () => appHidden() || !isActive() || (page && getActivePage() !== page)
   const themeOwner = {}
@@ -891,6 +957,9 @@ export default function Details(props) {
   }
   const focusZone = (z) => {
     if (!m.item) return
+    if ((z === 'tabs' || z === 'cells') && !untrack(tb).tabs.length) z = 'actions'
+    // A row with no buttons, like a person only Seerr knows, hands its turn to the tabs.
+    if (z === 'actions' && untrack(style) === 'v2' && m.seerrDone && !untrack(act).buttons.length && untrack(tb).tabs.length) z = 'tabs'
     setZone(z)
     if (untrack(style) !== 'v2') {
       if (styled && styled.setFocus) styled.setFocus()
@@ -899,6 +968,11 @@ export default function Details(props) {
     const ref = refs[{ overview: 'overview', actions: 'actions', upnext: 'upnext', tabs: 'tabs', cells: cellsRef() }[z]]
     if (ref) ref.setFocus()
     scrollToZone()
+  }
+  // A page out of sight only notes the zone, so it doesn't take focus from the screen over it.
+  const backToActions = () => {
+    if (isActive()) focusZone('actions')
+    else setZone('actions')
   }
   const scrollToZone = (cell) => {
     const z = untrack(zone)
@@ -944,6 +1018,10 @@ export default function Details(props) {
   const onActionsEdge = (dir) => {
     if (dir === 'left' && navOnLeft()) focusNav()
     else if (dir === 'right' && untrack(un).show) focusZone('upnext')
+    else if (dir === 'right' && untrack(v2) && untrack(tb).tabs.length) {
+      focusZone('tabs')
+      if (refs.tabs) refs.tabs.select(untrack(tb).active || untrack(tb).tabs[0].id)
+    }
   }
   const onActionLong = (id, target) => {
     m.actTarget = target && m.item && target.Id !== m.item.Id ? target : null
@@ -959,8 +1037,8 @@ export default function Details(props) {
     if (m.nextUp) open(m.nextUp)
   }
   const openTab = (id) => {
-    if (untrack(tb).active === id) return
     m.activeTab = id
+    if (untrack(tb).active === id) return
     m.focusedCell = null
     if (refs.cells) refs.cells.resetCur()
     paint()
@@ -984,9 +1062,10 @@ export default function Details(props) {
   }
   const loadMoreTitles = async () => {
     const titles = m.collection.titles
+    const ctx = m.ctx
     if (!titles || !titles.more || titles.loading) return
     const pageOf = await readCollectionTitles(titles, m.item.Id, m.item)
-    if (pageOf.length) m.ctx.set({ collectionItems: m.lists.collectionItems.concat(pageOf) })
+    if (pageOf.length && ctx.alive()) ctx.set({ collectionItems: m.lists.collectionItems.concat(pageOf) })
   }
   // Frost reads a show's whole episode list only once its Episodes tab opens.
   const loadSeriesEpisodes = async () => {
@@ -1005,17 +1084,22 @@ export default function Details(props) {
     }
   }
   // Styles call this with the season they show as they draw. A season folder can hold extras of its
-  // own, which follow the show's. Each season is read once, after the draw.
+  // own, which follow the show's. Each season is read once, after the draw. The previous season's are
+  // cleared at once, so a style reading the lists after this call never shows them under another season.
   const pickSeason = (number) => {
     const it = m.item
     if (!it || it.Type !== 'Series') return
     const id = seasonWithExtras(m.lists.seasons, number)
     if (id === m.pickedSeason) return
     m.pickedSeason = id
+    if (m.lists.seasonExtras.length) {
+      m.lists.seasonExtras = []
+      paintSoon()
+    }
+    if (!id) return
     const ctx = m.ctx
     setTimeout(() => {
       if (!ctx.alive() || m.pickedSeason !== id) return
-      if (!id) return m.lists.seasonExtras.length && ctx.set({ seasonExtras: [] })
       if (!m.seasonExtras[id]) {
         m.seasonExtras[id] = m.api
           .getSpecialFeatures(id)
@@ -1037,8 +1121,8 @@ export default function Details(props) {
   const onCellSelect = (cell) => {
     const it = cell.item
     const t = m.item.Type
-    // A Seerr-only title's cast are TMDB people, who open on Seerr's person page.
-    if (cell.kind === 'person' && isSeerrOnlyItem(m.item)) return router.to(`/seerr/person/${it.Id}`, { name: it.Name })
+    // A Seerr-only title's cast are TMDB people, who open as Seerr people.
+    if (cell.kind === 'person' && isSeerrOnlyItem(m.item)) return router.to(`/seerr/item/person/${it.Id}`)
     if (cell.kind === 'person') return router.to(`/person/${it.Id}`)
     if (cell.kind === 'chapter' && !it) return playItem(m.item, false, { ...streamPicks(), startPositionTicks: cell.ticks, resume: true })
     if (cell.kind === 'chapter') return playItem(it, false)
@@ -1047,6 +1131,11 @@ export default function Details(props) {
     if (cell.kind === 'review') return modal('openReview', cell.review)
     if (cell.kind === 'sort') return modal('openCollectionSort', m.lists.collectionSort, (opt) => chooseCollectionSort(m.collection, opt, m.ctx))
     if (cell.kind === 'pill' || cell.kind === 'clear') return onPill(cell.id)
+    if (cell.kind === 'season') {
+      const open = untrack(tc).cells.filter((c) => c.kind === 'season' && c.open).map((c) => c.season)
+      m.openSeasons = cell.open ? open.filter((n) => n !== cell.season) : open.concat(cell.season)
+      return paint()
+    }
     if (cell.kind === 'track') {
       if (t === 'BoxSet') return playFromList(untrack(tc).cells.filter((c) => c.kind === 'track').map((c) => c.item), it)
       return playFromList(t === 'Playlist' ? m.shownTracks : m.lists.albumTracks, it)
@@ -1146,7 +1235,8 @@ export default function Details(props) {
         () => toast($L('Added to My Recordings')),
         () => toast($L('Unable to create recording')),
       )
-    } else if (id.indexOf('seerr') === 0) modal('openSeerr', id, m.seerr, it)
+    } else if (id === 'seerrRequest' && m.seerr.collectionRequest) modal('openCollectionRequest', m.seerr.collectionRequest)
+    else if (id.indexOf('seerr') === 0) modal('openSeerr', id, m.seerr, it)
   }
   // The modals hand back what the viewer picked.
   const onTracksPicked = (kind, i) => {
@@ -1291,9 +1381,9 @@ export default function Details(props) {
     modal('openItemMenu', it, { isAdmin, playlist, collection: t === 'BoxSet' && cell.kind === 'card' ? m.item : null })
   }
   // A menu's Play opens the title under the player. A playlist's own rows play where they are.
-  const playCard = (it) => {
-    if (m.item && m.item.Type === 'Playlist') return playItem(it, shouldResumeTarget(it))
-    const [path, data] = playRoute(it)
+  const playCard = (it, fromStart) => {
+    if (m.item && m.item.Type === 'Playlist') return playItem(it, !fromStart && shouldResumeTarget(it))
+    const [path, data] = playRoute(it, fromStart)
     router.to(path, it._serverUrl ? data : { ...data, ...detailsData(props.server) })
   }
   const removeCard = async (it) => {
@@ -1334,7 +1424,10 @@ export default function Details(props) {
       m.ctx.set({ playlistItems: before })
     }
   }
+  // A Seerr season card opens the request sheet with just that season ticked, or none when it can't be asked for.
+  const requestSeason = (season) => modal('openSeerr', 'seerrRequestSeason', m.seerr, m.item, season)
   const onSeerrCardSelect = (card) => {
+    if (card && card._seerrSeason != null) return requestSeason(card._seerrSeason)
     const raw = card && card._seerrRaw
     if (raw) router.to(`/seerr/item/${raw.mediaType}/${raw.mediaId}`)
   }
@@ -1342,7 +1435,7 @@ export default function Details(props) {
   // collection.
   const onSeerrPiece = (kind, data) => {
     const sr = m.seerr
-    if (kind === 'collection' && data) return router.to(`/seerr/collection/${data.id}`)
+    if (kind === 'collection' && data) return router.to(`/seerr/item/collection/${data.id}`)
     if (kind !== 'chips' || !sr.details) return
     modal('openSeerrTags', sr.details, sr.mediaType, (pick) => {
       const [what, id] = pick.split(':')
@@ -1479,7 +1572,8 @@ export default function Details(props) {
     afterPlayback = false
     const it = m.item
     const gen = m.gen
-    if (!it || !it.Id || !m.api || props.mediatype) return
+    // A Seerr link to a title the library holds opens the library's own record, which this reads again.
+    if (!it || !it.Id || !m.api || isSeerrOnlyItem(it)) return
     reloadEpisodes(it)
     // An episode's page lists its season, which autoplay may have moved through.
     const seasonId = it.Type === 'Episode' && it.SeriesId && m.lists.episodes && m.lists.episodes.length && (it.SeasonId || it.ParentId)
@@ -1492,9 +1586,14 @@ export default function Details(props) {
     userDataSync.recordFromServer([...(fresh && fresh.Id === it.Id ? [fresh] : []), ...((eps && eps.Items) || [])])
   }
   const open = (it) => {
+    if (it._seerrSeason != null) return requestSeason(it._seerrSeason)
     const kind = { Person: 'person', MusicAlbum: 'album', MusicArtist: 'artist' }[it.Type] || 'details'
     // What this page lists lives on its server.
     router.to(`/${kind}/${it.Id}`, kind === 'details' ? detailsData(it._serverUrl ? it : props.server) : {})
+  }
+  const openSeason = (number) => {
+    const id = seasonPageId(m.item, m.lists, number)
+    if (id) open({ Id: id })
   }
   const playItem = (target, resume, extra) => {
     const ticks = resume ? (target.UserData && target.UserData.PlaybackPositionTicks) || 0 : 0
@@ -1615,7 +1714,7 @@ export default function Details(props) {
         hasMultipleVersions: supportsSelection && (it.MediaSources || []).length > 1,
         hasMultipleAudio: supportsSelection && audios.length > 1,
         supportsMediaSourceSelection: supportsSelection,
-        hasTrailer: it.LocalTrailerCount > 0 || (it.RemoteTrailers || []).length > 0,
+        hasTrailer: offersTrailer(it),
         showsPersonalRating: isRatableItemType(t) && getServerType() !== 'plex',
         canAddToCollection: COLLECTION_ITEM_TYPES.indexOf(t) >= 0,
         canChangeArtwork: Boolean(m.admin) && ARTWORK_TYPES.indexOf(t) >= 0,
@@ -1654,12 +1753,12 @@ export default function Details(props) {
     }
   }
   // A list plays on from the picked entry, with only what the same player can take. A playlist's entries go along,
-  // so the player can list its queue.
+  // so the player can list its queue. A started video picks up where it was left, a song starts at the top.
   const playFromList = (list, entry) => {
     if (!entry) return
     const audio = entry.MediaType === 'Audio'
     const queue = list.filter((x) => (x.MediaType === 'Audio') === audio).map((x) => x.Id)
-    playItem(entry, false, { queue: queue.slice(queue.indexOf(entry.Id)), ...(m.item.Type === 'Playlist' ? { queueItems: list } : null) })
+    playItem(entry, !audio && shouldResumeTarget(entry), { queue: queue.slice(queue.indexOf(entry.Id)), ...(m.item.Type === 'Playlist' ? { queueItems: list } : null) })
   }
   const shuffle = async (target) => {
     const it = target || m.item
@@ -1709,6 +1808,7 @@ export default function Details(props) {
     pickView,
     pickSeason,
     open,
+    openSeason,
     playItem,
     playCard,
     removeCard,
@@ -1716,8 +1816,7 @@ export default function Details(props) {
     moveCard,
     onSeerrCardSelect,
     onSeerrPiece,
-    // A Seerr season card opens the request sheet with just that season ticked.
-    onSeerrSeasonSelect: (season) => modal('openSeerr', 'seerrRequestSeason', m.seerr, m.item, season),
+    onSeerrSeasonSelect: requestSeason,
     onSeerrWatchlist: (onList) => {
       m.seerr = { ...m.seerr, onWatchlist: onList }
       paint()
@@ -1785,6 +1884,10 @@ export default function Details(props) {
         if (m.item && !props.quickLook) playThemeMusic(themeOwner, m.item, props.server)
       }),
     )
+  } else if (props.quickLook) {
+    createEffect(on(isActive, (active) => {
+      if (active && afterPlayback) catchUpAfterPlayback()
+    }))
   }
   onCleanup(() => {
     releaseThemeMusic(themeOwner)
@@ -1826,11 +1929,11 @@ export default function Details(props) {
           onCellsEdge('up')
           return true
         }
-        if (z === 'tabs') {
+        if (z === 'tabs' && untrack(act).buttons.length) {
           focusZone('actions')
           return true
         }
-        if (z === 'actions' && ov().show && ov().box && ov().box.canToggle) {
+        if ((z === 'actions' || z === 'tabs') && ov().show && ov().box && ov().box.canToggle) {
           focusZone('overview')
           return true
         }
@@ -1851,10 +1954,8 @@ export default function Details(props) {
         if (z === 'tabs') {
           const tab = refs.tabs && refs.tabs.current()
           if (!tab) return true
-          if (tb().active !== tab.id) {
-            m.activeTab = tab.id
-            paint()
-          }
+          m.activeTab = tab.id
+          if (tb().active !== tab.id) paint()
           const cells = refs[cellsRef()]
           if (cells && cells.entry) cells.setCur(cells.entry())
           focusZone('cells')

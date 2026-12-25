@@ -68,7 +68,7 @@
     "Backdrops": "Фонове",
     "Background Backdrops": "Фонови фонове",
     "Background Color": "Цвят на фона",
-    "Banner": "Банер",
+    "Media bar style": "Банер",
     "Behavior": "Поведение",
     "Biography": "Биография",
     "Bitrate": "Скорост на предаване",
@@ -551,7 +551,7 @@
     "Show Genres Button": "Показване на бутона за жанрове",
     "Show Genres rows in Home Sections.": "Показване на редове с жанрове в началните секции.",
     "Show Less": "Покажи по-малко",
-    "Show Libraries in Toolbar": "Показване на библиотеки в лентата с инструменти",
+    "Show Libraries Button": "Показване на библиотеки в лентата с инструменти",
     "Show MDBList and TMDB ratings": "Показване на MDBList и TMDB оценки",
     "Show Media Details": "Показване на детайли за медията",
     "Show More": "Покажи повече",
@@ -1034,5 +1034,10 @@
     "This theme couldn't be loaded.": "Тази тема не можа да бъде заредена.",
     "Syncing playback to {groupName}": "Възпроизвеждането се синхронизира към {groupName}",
     "SyncPlay Group": "SyncPlay Група",
-    "Options": "Опции"
+    "Options": "Опции",
+    "Replay": "Възпроизвеждане отново",
+    "Born {date}": "Роден {date}",
+    "Died {date}": "Почина {date}",
+    "Age {age}": "Възраст {age}",
+    "Track {number}": "Проследяване на {number}"
 }

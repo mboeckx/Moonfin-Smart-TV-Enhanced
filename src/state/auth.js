@@ -14,9 +14,9 @@ import { forgetOpenedCopies } from '../utils/mergedCopies.js'
 import * as serverSocket from '../services/serverSocket.js'
 import * as userDataSync from '../services/userDataSync.js'
 import * as remoteControl from '../services/remoteControl.js'
+import { stopServerEvents } from './serverEvents.js'
 import { bestPlexAddress } from '../services/plexTv.js'
 import { loadSiloSessions, onSiloSessionEnded, onSiloTokensRotated, siloServerKey, siloSessionFor } from '../services/siloSession.js'
-import { syncNotificationPrefs } from '../services/notificationPrefs.js'
 import { parseUrl } from '../utils/urlCompat.js'
 import { noteProvedSignIn } from '../utils/signInPin.js'
 import { getStore } from './store.js'
@@ -24,6 +24,7 @@ import { audio, stop as stopAudio } from './audioPlayer.js'
 import { stopAccess } from './shell/access.js'
 import { router } from '../app/router.js'
 import { flushSettingsPush } from './settingsSync.js'
+import { hydrateServerThemes } from './serverThemes.js'
 
 let stopSession = null
 
@@ -77,6 +78,7 @@ const startSession = () => {
     if (open) jellyfinApi.reportCapabilities({ unlessRecent: true })
   })
   stopSession = () => {
+    stopServerEvents()
     stopReporting()
     remoteControl.reset()
     userDataSync.reset()
@@ -110,12 +112,6 @@ const setSignedIn = ({ url, name, type, user }) => {
   s.authenticated = !!user
   if (!user) return
   startSession()
-  // Plex keeps no Seerr notification choices.
-  if (s.serverType !== 'plex') {
-    syncNotificationPrefs(jellyfinApi.getServerUrl(), jellyfinApi.getApiKey(), user.Id).catch((e) =>
-      console.warn('[auth] Seerr notification choices not synced', e)
-    )
-  }
 }
 
 const setSignedOut = () => {
@@ -128,12 +124,7 @@ const setSignedOut = () => {
   s.userId = ''
 }
 
-// Restores the saved session, the active account or a pinned one, unless auto login is off.
-export const restore = async () => {
-  await initStorage()
-  await jellyfinApi.initDeviceId()
-  const { all, active } = await loadServers()
-  const settings = (await getFromStorage('settings')) || {}
+const restoreTarget = (settings, { all, active }) => {
   const behavior = settings.autoLoginBehavior || (settings.autoLogin === false ? 'disabled' : 'lastUser')
   const autoLogin = behavior !== 'disabled' && settings.alwaysAuthenticate !== true
 
@@ -142,15 +133,42 @@ export const restore = async () => {
     const pinned = all.find((s) => s.serverId === settings.autoLoginServerId && s.userId === settings.autoLoginUserId)
     if (pinned) target = pinned
   }
-  if (!target || !autoLogin) return false
-  if (target !== active) await multiServerManager.setActiveServer(target.serverId, target.userId)
+  return autoLogin ? target : null
+}
+
+// Runs before the first frame, so it only reads local storage.
+export const hydrateStartupThemes = async (settings) => {
+  if (!settings.customThemeId) return
+  const target = restoreTarget(settings, await loadServers())
+  if (target) await hydrateServerThemes(target.url)
+}
+
+// Restores the saved session, the active account or a pinned one, unless auto login is off.
+// `readSignInAhead` sends what signing in will read along with the user's own read.
+export const restore = async (readSignInAhead) => {
+  await initStorage()
+  await jellyfinApi.initDeviceId()
+  const servers = await loadServers()
+  const settings = (await getFromStorage('settings')) || {}
+  let target = restoreTarget(settings, servers)
+  if (!target) return false
+  if (target !== servers.active) await multiServerManager.setActiveServer(target.serverId, target.userId)
   target = { ...target, url: await addressFor(target) }
-  target.serverType = await multiServerManager.checkServerType(target.serverId, target.url, target.serverType || 'jellyfin')
-  jellyfinApi.setServer(target.url)
-  jellyfinApi.setServerType(target.serverType || 'jellyfin')
-  jellyfinApi.setAuth(target.userId, target.accessToken)
+  const stored = target.serverType || 'jellyfin'
+  const signIn = (type) => {
+    jellyfinApi.setServer(target.url)
+    jellyfinApi.setServerType(type)
+    jellyfinApi.setAuth(target.userId, target.accessToken)
+    if (readSignInAhead) readSignInAhead()
+    return jellyfinApi.api.getUserConfiguration()
+  }
+  // The user is read while the server says what it is, which changes only when it was switched
+  // between Jellyfin and Emby. Then it's read again.
+  const first = signIn(stored)
+  first.catch(() => {})
+  target.serverType = await multiServerManager.checkServerType(target.serverId, target.url, stored)
   try {
-    const user = await jellyfinApi.api.getUserConfiguration()
+    const user = await (target.serverType === stored ? first : first.catch(() => null).then(() => signIn(target.serverType)))
     setSignedIn({ url: target.url, name: target.name, type: target.serverType, user })
     return true
   } catch (e) {
@@ -159,6 +177,17 @@ export const restore = async () => {
     return false
   }
 }
+
+// Boot starts the restore before it builds the app, so the server answers while the screen is being
+// made.
+let restoring = null
+export const startRestore = (readSignInAhead) => {
+  restoring = restore(readSignInAhead)
+  // The startup page handles a failure, which can come before that page is listening.
+  restoring.catch(() => {})
+}
+// Roku has its own boot, which doesn't start one.
+export const startedRestore = () => restoring || restore()
 
 // A Silo household: every profile is saved as a user of the server, sharing the account's token, so
 // the profile picker is the Who's watching list.
@@ -272,6 +301,13 @@ export const switchUser = async (serverId, userId) => {
   try {
     user = await jellyfinApi.api.getUserConfiguration()
   } catch (e) {
+    // A PIN set on another device after this one saved the profile: Silo asks for it, so the profile is saved as locked.
+    if (active.serverType === 'silo' && e?.code === 'profile_verification_required' && !active.siloHasPin) {
+      active.siloHasPin = true
+      lockedHere.add(lockKey(active.serverId, active.userId))
+      await multiServerManager.updateServer(active.serverId, null, active.userId, { siloHasPin: true })
+        .catch((err) => console.warn('[auth] the PIN was not saved', err))
+    }
     // A Silo profile with a PIN answers nothing until the PIN gate, next, unlocks it.
     if (active.serverType !== 'silo' || !active.siloHasPin) {
       jellyfinApi.setAuth(null, null)
@@ -282,6 +318,22 @@ export const switchUser = async (serverId, userId) => {
   }
   setSignedIn({ url: active.url, name: active.name, type: active.serverType, user })
   return true
+}
+
+// Silo profiles known to have a PIN. The app keeps this list until it closes, in case saving the flag failed.
+const lockedHere = new Set()
+const lockKey = (serverId, userId) => `${serverId}|${userId}`
+// Whether the saved profile is a Silo profile with a PIN.
+export const siloProfileLocked = (saved) => !!saved && saved.serverType === 'silo' && (saved.siloHasPin || lockedHere.has(lockKey(saved.serverId, saved.userId)))
+
+// Saves whether Silo says the signed-in profile has a PIN, so a PIN set or removed on another device counts here too.
+export const saveSiloHasPin = async (serverId, userId, has) => {
+  const active = await multiServerManager.getActiveServer().catch(() => null)
+  if (typeof has !== 'boolean' || active?.serverType !== 'silo' || active.serverId !== serverId || active.userId !== userId) return
+  if (!has) lockedHere.delete(lockKey(serverId, userId))
+  if (active.siloHasPin === has) return
+  await multiServerManager.updateServer(active.serverId, null, userId, { siloHasPin: has })
+    .catch((err) => console.warn('[auth] the PIN was not saved', err))
 }
 
 // Leaves the account without forgetting it, so it can be picked again (Time's up, Forgot PIN).

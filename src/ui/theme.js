@@ -1,16 +1,23 @@
 // The active theme as renderer colors ('#rrggbbaa'), resolved from visualTheme or customThemeId, the
 // OLED crush, the focus color setting and the navbar color and opacity.
-import { resolveThemeById, isBuiltInThemeId, getAvailableThemes, getPreviewTheme, registerStoreTheme, setPreviewTheme } from '../theme/themeRegistry.js'
-import { parseThemeSpec, isValidHexColor, relativeLuminance, contrastRatio, MIN_BUTTON_CONTRAST } from '../theme/themeSpec.js'
+import { resolveThemeById, isBuiltInThemeId, getAvailableThemes, getPreviewTheme, registerStoreTheme, removeStoreTheme, setPreviewTheme } from '../theme/themeRegistry.js'
+import { isValidHexColor, relativeLuminance, contrastRatio, MIN_BUTTON_CONTRAST } from '../theme/themeSpec.js'
+import { parseExternalTheme } from '../theme/externalTheme.js'
 import { resolveOverlayColor } from '../theme/overlayColors.js'
 import { applyOledMode } from '../utils/oledMode.js'
-import { getFromStorage } from '../services/storage.js'
+import { getFromStorage, saveToStorage } from '../services/storage.js'
 import * as settings from '../state/settings.js'
 import { getStore } from '../state/store.js'
 
 import { hex2, lc, rgba, rgbTriplet, shadowColor } from './themeColor.js'
 
 export { lc, rgba, shadowColor }
+
+// The fill and edge of the details pages' facts panel, an accent outline over a clear fill where the theme asks for one.
+export const factsPanel = () => {
+  const t = theme()
+  return t.outlinePanels ? { color: rgba(t.background, 0.25), bw: 1.2, bc: t.accentA(0.95) } : { color: t.os(0.03), bw: 1, bc: t.os(0.06) }
+}
 
 // Ink for text on a fill, black on a bright one and white on a dim one (themeSpec's inkOn).
 const inkOn = (argb, a) => (relativeLuminance(argb) > 0.179 ? rgba('#000000', a) : rgba('#ffffff', a))
@@ -106,11 +113,10 @@ const build = (s) => {
     isPixel: theme.isPixel,
     fontFamily: theme.fontFamily,
     bodyFontFamily: theme.bodyFontFamily,
-    // The pixel face draws at 60 percent wherever a theme sets text in it.
-    textScale: theme.fontFamily === 'EightBitHero' || theme.bodyFontFamily === 'EightBitHero' ? 0.6 : 1,
     transparentNavbarSurface: theme.transparentNavbarSurface,
     accentTitles: theme.accentTitles,
     edgeGlow: theme.edgeGlow,
+    outlinePanels: theme.outlinePanels,
     navSurface: theme.navSurface,
     // How much a focused card grows, or null for each card's own growth.
     cardFocusScale: theme.card.focusScale,
@@ -167,8 +173,8 @@ const build = (s) => {
     recordingActive: lc(c.recordingActive),
     recordingScheduled: lc(c.recordingScheduled),
     error: lc(c.error || '#FFCF6679'),
-    // A card's own fill, surfaceVariant when the theme doesn't set one.
-    card: lc(c.card || c.surfaceVariant),
+    // A card's own fill, the theme's surface when it doesn't set one.
+    card: lc(c.card || c.surface),
     status: {
       available: lc(theme.semantic.statusAvailable),
       requested: lc(theme.semantic.statusRequested),
@@ -278,13 +284,33 @@ export const previewTheme = (spec) => {
   noteThemesChanged()
 }
 
+// A Theme Store theme is kept as its raw JSON, so it's validated again on the next launch.
+export const saveStoreTheme = async (raw) => {
+  const spec = parseExternalTheme(raw)
+  registerStoreTheme(spec)
+  const existing = (await getFromStorage('storeThemes')) || {}
+  existing[spec.id] = raw
+  await saveToStorage('storeThemes', existing)
+  return spec
+}
+
+export const deleteStoreTheme = async (id) => {
+  const existing = (await getFromStorage('storeThemes')) || {}
+  delete existing[id]
+  await saveToStorage('storeThemes', existing)
+  removeStoreTheme(id)
+  // The empty pick syncs, or the next pull would bring the id back and save the theme again.
+  if (settings.get('customThemeId') === id && !getAvailableThemes()[id]) settings.set('customThemeId', '')
+  noteThemesChanged()
+}
+
 // The Theme Store themes saved on this TV. The server's themes come with the sign-in (state/serverThemes.js).
 export const loadSavedThemes = async () => {
   const stored = await getFromStorage('storeThemes').catch(() => null)
   if (stored && typeof stored === 'object') {
     Object.keys(stored).forEach((k) => {
       try {
-        registerStoreTheme(parseThemeSpec(stored[k]))
+        registerStoreTheme(parseExternalTheme(stored[k]))
       } catch (e) {
         // A malformed theme is skipped.
       }

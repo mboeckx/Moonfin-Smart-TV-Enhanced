@@ -7,15 +7,13 @@ import { displayFont, displaySpacing, fontFor, hasDisplayFace, themeSpacing, uiF
 import { glowShadow, theme, sideNavRoom, navOnLeft } from '../../../ui/theme.js'
 import { focusNav } from '../../../app/focus.js'
 import { scrimSrc } from '../../../utils/scrimImage.js'
-import { serverBlurredUrl } from '../../../utils/serverBlur.js'
-import { softBackdrop } from '../../../services/softBackdrop.js'
+import { backdropBlur, createBlur } from '../stage/page.jsx'
 import { formatDetailReleaseDate } from '../../../utils/dateFormat.js'
 import { getImageUrl } from '../../../utils/helpers.js'
-import { checkSeerr } from '../../../state/seerr.js'
 import Draw from '../stage/Draw.jsx'
 import { detailTokens } from '../modern/tokens.js'
 import { seriesThumbUrl } from '../detailsMedia.js'
-import { loadSeerrPersonCredits, seerrPersonCards } from '../seerrPersonCredits.js'
+import { seerrPersonCards } from '../seerrPersonCredits.js'
 import ClassicButtons from './Buttons.jsx'
 import ClassicPills from './Pills.jsx'
 import ClassicRow from './Row.jsx'
@@ -25,6 +23,7 @@ import { layoutSections } from './sections.js'
 import { pageScroll } from './scroll.js'
 import { paintAudio, paintPerson, paintPlaylist, paintSeason, personTabs } from './screens.js'
 import { detailOriginalTitleSubtitle, eligibleOriginalTitle, formatInlineTitle } from '../../../utils/originalTitle.js'
+import { ratingRowStyle } from '../modern/hero.js'
 
 // The Classic details style: one scrolling page with the header, the action tiles, the metadata
 // strip and the sections. Seasons, people, playlists and tracks get their own screens from
@@ -59,7 +58,10 @@ const themedText = (tx, t, seasonHeader) => {
   return tx.ls || !t.spacing ? out : { ...out, ls: t.spacing }
 }
 
-const zoneKey = (z) => (z ? (z.kind === 'row' ? `row:${z.i}` : z.kind === 'pills' ? `pills:${z.ref}` : z.kind) : '')
+// A row keeps focus by its id, so rows that land late above it don't move focus. A playlist's
+// entries go by place, which their moves and removals set.
+const rowId = (rows, i) => (rows[i] && rows[i].kind !== 'track' ? rows[i].k : `#${i}`)
+const zoneKey = (z, rows) => (z ? (z.kind === 'row' ? `row:${rowId(rows, z.i)}` : z.kind === 'pills' ? `pills:${z.ref}` : z.kind) : '')
 
 const classicTokens = () => {
   const t = theme()
@@ -77,6 +79,7 @@ const classicTokens = () => {
     accentSecondary: t.accentSecondary,
     accentTitles: t.accentTitles,
     edgeGlow: t.edgeGlow,
+    outlinePanels: t.outlinePanels,
     titleGlow: t.titleGlow,
     displayFace: hasDisplayFace(),
     titleSpacing: displaySpacing(),
@@ -87,7 +90,7 @@ const classicTokens = () => {
 export default function Classic(props) {
   const page = props.page
   const [painted, setPainted] = createSignal(false)
-  const [backdrop, setBackdrop] = createSignal('')
+  const { backdrop, show: showBackdrop } = createBlur()
   const [person, setPerson] = createSignal(false)
   const [randomBg, setRandomBg] = createSignal('')
   const [scrim, setScrim] = createSignal('')
@@ -104,7 +107,6 @@ export default function Classic(props) {
   const [dl, setDl] = createSignal(NO_DL)
   const [scroll, setScroll] = createSignal(0)
   const [contentH, setContentH] = createSignal(VIEW_H)
-  const [logoProbe, setLogoProbe] = createSignal('')
   const tokens = createMemo(() => classicTokens())
   const shadows = byKey(shadowList, GONE_SHADOW)
   const rowsK = byKey(rows, GONE_ROW)
@@ -113,7 +115,7 @@ export default function Classic(props) {
   // What the style holds about its item outside the signals. `comp` is the state screens.js reads
   // and writes: the tokens, the person's state, the biography box, the random backdrop and the action
   // row's overflow, which the page's More opens.
-  const m = { bag: null, itemId: null, logo: null, zones: null, z: 0, zoneKey: '', pending: false, refocus: false, personHead: null }
+  const m = { bag: null, itemId: null, zones: null, z: 0, zoneKey: '', pending: false, refocus: false, personHead: null }
   const comp = { tokens: null, _person: null, personOv: NO_OV, randomBg: '', $parent: { _behind: [] } }
   const refs = {}
   const rowRefs = {}
@@ -153,8 +155,8 @@ export default function Classic(props) {
     const castTop = tilesY + 116 + 9 + 36
     add('castT', left, castTop, 160, 32, 6)
     for (let i = 0; i < 6; i++) {
-      add(`cast${i}`, left + i * 168 + 5, castTop + 68, 135, 135, 68)
-      add(`castN${i}`, left + i * 168 + 27.5, castTop + 68 + 152, 90, 17, 4)
+      add(`cast${i}`, left + i * 168 + 5, castTop + 47, 135, 135, 68)
+      add(`castN${i}`, left + i * 168 + 27.5, castTop + 47 + 152, 90, 17, 4)
     }
     return out
   }
@@ -175,37 +177,20 @@ export default function Classic(props) {
       comp.randomBg = ''
       if (refs.buttons) refs.buttons.selectFirst()
       ;['pillsA', 'pillsB'].forEach((r) => refs[r] && refs[r].select(0))
-      if (it.Type === 'Person') loadCredits(it)
+    }
+    const raw = bag.seerrCredits
+    if (comp._person && raw && comp._person.raw !== raw) {
+      comp._person.raw = raw
+      comp._person.credits = { appearances: seerrPersonCards(raw.cast, false, s), crew: seerrPersonCards(raw.crew, true, s) }
     }
     const left = classicLeft(sideNavRoom(s))
     const contentW = 1920 - 70 - left
 
-    const blur = Number(s.backdropBlurDetail != null ? s.backdropBlurDetail : 20)
     const isPerson = it.Type === 'Person'
-    const url = isPerson ? '' : bag.backdropUrl
-    const blurred = url ? serverBlurredUrl(url, blur) : null
-    if (url && !blurred && blur > 0) {
-      // Art from outside the server is blurred here, and shows once it is.
-      const key = `${blur}|${url}`
-      if (m.soft !== key) {
-        m.soft = key
-        setBackdrop('')
-        softBackdrop(url, blur, (src) => m.soft === key && setBackdrop(src))
-      }
-    } else {
-      m.soft = ''
-      setBackdrop(blurred || url || '')
-    }
+    showBackdrop(isPerson ? '' : bag.backdropUrl, backdropBlur(s))
     setPerson(isPerson)
     setScrim(scrimSrc(classicScrim(t)))
     if (!isPerson) comp.personOv = NO_OV
-
-    // The logo's own size decides its box, so it waits on a probe of its own.
-    const logoUrl = bag.logoUrl
-    if (logoUrl && (!m.logo || m.logo.url !== logoUrl)) {
-      m.logo = { url: logoUrl, w: 0, h: 0, failed: false }
-      setLogoProbe(logoUrl)
-    }
 
     const d = model(bag, left, contentW)
     let laid
@@ -241,9 +226,10 @@ export default function Classic(props) {
   const placeZones = (laid) => {
     setContentH(laid.contentH)
     m.zones = laid.zones
-    const kept = m.zoneKey ? m.zones.findIndex((z) => zoneKey(z) === m.zoneKey) : -1
+    const all = laid.rows || untrack(rows)
+    const kept = m.zoneKey ? m.zones.findIndex((z) => zoneKey(z, all) === m.zoneKey) : -1
     m.z = kept >= 0 ? kept : laid.start != null ? laid.start : Math.max(0, m.zones.findIndex((z) => z.kind === 'actions'))
-    m.zoneKey = zoneKey(m.zones[m.z])
+    m.zoneKey = zoneKey(m.zones[m.z], all)
     setPainted(true)
     if (m.pending && m.zones[m.z]) {
       m.pending = false
@@ -271,11 +257,11 @@ export default function Classic(props) {
   const model = (bag, left, contentW) => {
     const it = bag.item
     const t = untrack(tokens)
-    const logoLive = Boolean(bag.logoUrl && m.logo && !m.logo.failed && m.logo.w)
+    const lg = bag.logoAt(400)
     let logo = null
-    if (logoLive) {
-      const k = Math.min(1, 507 / m.logo.w, 116 / m.logo.h)
-      logo = { url: m.logo.url, w: m.logo.w * k, h: m.logo.h * k }
+    if (lg && lg.w) {
+      const k = Math.min(1, 507 / lg.w, 116 / lg.h)
+      logo = { url: lg.url, w: lg.w * k, h: lg.h * k }
     }
     return {
       ...bag,
@@ -296,7 +282,7 @@ export default function Classic(props) {
       overviewExpanded: untrack(overviewExpanded),
       // An edge-glow theme trades the poster's drop shadow for an accent glow.
       posterShadow: t.edgeGlow ? { color: t.accentA(0.2), x: 0, y: 0, blur: 14, spread: 0 } : null,
-      ratingStyle: { labels: bag.settings.showRatingLabels !== false, badges: bag.settings.showRatingBadges !== false },
+      ratingStyle: ratingRowStyle(bag.settings),
     }
   }
 
@@ -346,36 +332,12 @@ export default function Classic(props) {
     }
   }
 
-  // A person's Seerr credits, for the two Seerr tabs.
-  const loadCredits = async (it) => {
-    const tmdbId = it.ProviderIds && it.ProviderIds.Tmdb
-    const seerr = await Promise.resolve(checkSeerr()).catch(() => null)
-    if (!tmdbId || !seerr || !seerr.available) return
-    const credits = await loadSeerrPersonCredits(tmdbId).catch(() => null)
-    if (!credits || m.itemId !== it.Id || !m.bag) return
-    const s = m.bag.settings
-    comp._person.credits = { appearances: seerrPersonCards(credits.cast, false, s), crew: seerrPersonCards(credits.crew, true, s) }
-    repaint()
-  }
-
-  const onLogo = (dim) => {
-    if (!m.logo || !dim || !dim.w) return
-    m.logo.w = dim.w
-    m.logo.h = dim.h
-    repaint()
-  }
-  const onLogoError = () => {
-    if (!m.logo) return
-    m.logo.failed = true
-    repaint()
-  }
-
   // `entry` sends a row's focus to its entry card, else the row keeps its own card.
   const focusAt = (i, entry) => {
     const z = (m.zones || [])[i]
     if (!z) return
     m.z = i
-    m.zoneKey = zoneKey(z)
+    m.zoneKey = zoneKey(z, untrack(rows))
     setPersonOvFocus(z.kind === 'personOv')
     if (z.kind === 'overview') {
       if (refs.overview) refs.overview.setFocus()
@@ -423,10 +385,6 @@ export default function Classic(props) {
     const from = zones[m.z]
     for (let i = m.z + step; i >= 0 && i < zones.length; i += step) {
       if (!canFocus(zones[i])) continue
-      // The playlist's centered buttons don't sit over the pills at the left edge, so Down from them
-      // skips the pills for the list, and Up from the pills finds nothing above.
-      if (dir === 'down' && from && from.kind === 'actions' && zones[i].passed && zones.slice(i + 1).some(canFocus)) continue
-      if (dir === 'up' && from && from.passed && zones[i].kind === 'actions') return true
       // Up from the first section lands on the action row's first tile. From a box above, focus takes
       // the tile nearest the box's middle, and the same goes between the person's biography, their
       // Favorite and Display, and the tabs, which enter at the open one.
@@ -461,7 +419,7 @@ export default function Classic(props) {
       const to = z.i + (dir === 'left' ? -1 : 1)
       const next = untrack(rows)[to]
       if (to < 0 || !next || next.kind !== 'track') return
-      m.zoneKey = `row:${to}`
+      m.zoneKey = `row:#${to}`
       m.refocus = true
       page.moveCard(it, dir === 'left' ? -1 : 1)
       return
@@ -474,7 +432,7 @@ export default function Classic(props) {
     if (!z || z.kind !== 'row') return
     const all = untrack(rows)
     const last = !all[z.i + 1] || all[z.i + 1].kind !== 'track'
-    m.zoneKey = `row:${last ? z.i - 1 : z.i}`
+    m.zoneKey = `row:#${last ? z.i - 1 : z.i}`
     m.refocus = true
     page.removePlaylistEntry(c.item)
   }
@@ -687,16 +645,6 @@ export default function Classic(props) {
         </view>
       </view>
 
-      <view
-        width={1}
-        height={1}
-        alpha={0.001}
-        src={logoProbe() || undefined}
-        onEvent={{
-          loaded: (_, e) => onLogo(e && e.dimensions),
-          failed: () => onLogoError(),
-        }}
-      />
     </view>
   )
 }

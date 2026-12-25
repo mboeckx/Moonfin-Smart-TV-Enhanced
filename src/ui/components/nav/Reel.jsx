@@ -10,6 +10,7 @@ import { navVisibility, navEntries, openEntry, currentEntryIndex } from './navEn
 import { friendsTicker, fontsReady, navUser } from './navKit.js'
 import ReelEntry from './ReelEntry.jsx'
 import { reelDistance } from './reelMath.js'
+import { spacedLength } from '../../letterSpacing.js'
 
 // The Reel sidebar. At rest it's a single round button between fading dots, halfway down the left
 // edge, showing the current page's icon. Focus opens a wheel over a dark scrim: entries turn through
@@ -61,7 +62,7 @@ export default function Reel(props) {
         icon: e.icon,
         font: fontFor(label, 'bold'),
         current: i === now,
-        labelW: Math.round(textWidth(label, 48, 'bold') - 0.72 * label.length),
+        labelW: Math.round(textWidth(label, 48, 'bold') - 0.72 * spacedLength(label)),
       }
     })
   })
@@ -195,16 +196,19 @@ export default function Reel(props) {
           </text>
         </view>
         <view>
-          <Show when={avatar()}>
-            <view
-              x={42}
-              y={39}
-              width={57}
-              height={57}
-              borderRadius={28.5}
-              src={avatar()}
-              textureOptions={{ resizeMode: { type: 'cover' } }}
-            />
+          {/* A fresh node per picture, since webOS once left a swapped src loaded but never drawn. */}
+          <Show when={avatar()} keyed>
+            {(src) => (
+              <view
+                x={42}
+                y={39}
+                width={57}
+                height={57}
+                borderRadius={28.5}
+                src={src}
+                textureOptions={{ resizeMode: { type: 'cover' } }}
+              />
+            )}
           </Show>
         </view>
         <text

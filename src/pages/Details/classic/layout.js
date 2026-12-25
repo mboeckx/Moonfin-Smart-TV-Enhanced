@@ -2,16 +2,16 @@
 // section rows. Every number is in 1920x1080 pixels.
 import $L from '../../../services/i18n.js'
 import { cssShift, fontFor } from '../../../ui/text.js'
-import { textWidth, wrapLines } from '../../../ui/components/details/measure.js'
-import { arrange } from '../../../utils/buttonLayout.js'
-import { DETAIL_METADATA } from '../../../utils/detailMetadataLayout.js'
+import { overviewBox, taglineBlock, textWidth, wrapLines } from '../../../ui/components/details/measure.js'
+import { detailMetaLine } from '../../../utils/detailMetaLine.js'
 import { ratingsRow } from '../modern/hero.js'
-import { drawStatusPill, drawStatusPills, seerrPill, seriesStatusPill, statusPillH, statusPillsW, statusPillW, upcomingPill } from '../statusPill.js'
+import { drawStatusPill, drawStatusPills, statusPillH, statusPillsW, statusPillW } from '../statusPill.js'
 import { drawAnimePills } from '../detailMarks.js'
 import { PILL_H } from '../../../ui/components/player/animePills.js'
 import { scrimFor } from '../../../utils/scrimImage.js'
 import { rgbTriplet } from '../../../ui/themeColor.js'
-import { theme } from '../../../ui/theme.js'
+import { factsPanel, theme } from '../../../ui/theme.js'
+import { seasonEpisodeCode } from '../../../utils/episodeLabel.js'
 
 export const PAD_TOP = 116
 export const PAD_BOTTOM = 58
@@ -58,49 +58,31 @@ export const text = (out, k, x, y, str, size, weight, color, extra) => {
 export const rect = (out, r) => out.rects.push({ r: 0, bw: 0, bc: '#00000000', shadow: null, ...r })
 export const img = (out, im) => out.imgs.push({ r: 0, fit: 'cover', color: '#ffffffff', ...im })
 
-// The facts line's pieces, in the viewer's Metadata Row order.
-const metaItems = (d) => {
-  const it = d.item
-  const t = it.Type
-  const isSeries = t === 'Series'
+// The facts line's pieces, in the viewer's Metadata Row order: the rating on a badge, genres split by
+// bullets, no episode numbers, a season's episode count only on its screen, and the file size last.
+const metaItems = (d, seasonScreen) => {
   const out = []
-  if (d.techSize) out.push({ kind: 'text', text: d.techSize })
-  const order = arrange(DETAIL_METADATA, { order: d.settings.detailMetadataOrderTv, hidden: d.settings.hiddenDetailMetadataTv })
-  order.forEach((def) => {
-    switch (def.id) {
-      case 'year':
-        if (d.year) out.push({ kind: 'text', text: String(d.year) })
-        break
-      case 'parentalRating':
-        if (d.officialRating) out.push({ kind: 'badge', text: d.officialRating })
-        break
-      case 'runtimeAndSeasons':
-        if (isSeries && d.seasonCount > 0) out.push({ kind: 'text', text: `${d.seasonCount} ${d.seasonCount !== 1 ? $L('Seasons') : $L('Season')}` })
-        else if (d.runtime && !isSeries) {
-          out.push({ kind: 'text', text: d.runtime })
-          if (d.endsAt) out.push({ kind: 'text', text: d.endsAt })
-        }
-        break
-      case 'status': {
-        const pill = isSeries ? seriesStatusPill(it.Status) : null
-        if (pill) out.push({ kind: 'pill', pill })
-        break
-      }
-      case 'upcomingEpisodeDate':
-        if (d.upcoming) out.push({ kind: 'pill', pill: upcomingPill(d.upcoming) })
-        break
-      case 'genres':
-        if (d.genres.length) out.push({ kind: 'text', text: d.genres.slice(0, 3).join(' • ') })
-        break
-      case 'seerrAvailability':
-        if (d.seerr && d.seerr.statusPills && d.seerr.statusPills.length) {
-          out.push({ kind: 'seerr', pills: d.seerr.statusPills.map(seerrPill) })
-        }
-        break
-      default:
-    }
+  detailMetaLine({
+    item: d.item, order: d.settings.detailMetadataOrderTv, hidden: d.settings.hiddenDetailMetadataTv, year: d.year, officialRating: d.officialRating,
+    runtime: d.runtime, endsAt: d.endsAt, seasonCount: d.seasonCount, episodeCount: seasonScreen ? d.lists.episodes.length : 0, genres: d.genres,
+    upcoming: d.upcoming, seerr: d.seerr && d.seerr.statusPills,
+  }).forEach((p) => {
+    if (p.id === 'parentalRating') out.push({ kind: 'badge', text: p.text })
+    else if (p.id === 'seasons') out.push({ kind: 'text', text: `${p.count} ${p.count !== 1 ? $L('Seasons') : $L('Season')}` })
+    else if (p.id === 'episodes') out.push({ kind: 'text', text: `${p.count} ${p.count !== 1 ? $L('Episodes') : $L('Episode')}` })
+    else if (p.id === 'genres') out.push({ kind: 'text', text: p.genres.join(' • ') })
+    else if (p.id === 'runtime') out.push({ kind: 'text', text: p.text })
+    else if (p.id !== 'episode') out.push(p)
   })
+  if (d.techSize) out.push({ kind: 'text', text: d.techSize })
   return out
+}
+
+// The season screen's facts line at x0, y, wrapping at w. Returns its height.
+export const seasonMetaLine = (out, d, x0, y, w, t) => {
+  const items = placeInfoItems(metaItems(d, true), w)
+  if (items.placed.length) drawInfoItems(out, items.placed, x0, y, t)
+  return items.h
 }
 
 // Each item after the first is led by a bullet, wrapped with 6px between lines.
@@ -208,8 +190,8 @@ const infoColumn = (out, d, x0, top, w, t) => {
       text(out, 'series', x, at + 3, it.SeriesName, 23, 'medium', t.os(0.7))
       x += textWidth(it.SeriesName, 23, 'medium') + 12
     }
-    if (it.ParentIndexNumber !== undefined && it.IndexNumber !== undefined) {
-      const label = `S${it.ParentIndexNumber} E${it.IndexNumber}`
+    const label = seasonEpisodeCode(it)
+    if (label) {
       const pw = 24 + textWidth(label, 16, 'bold')
       // An edge-glow theme edges it in its accent.
       rect(out, { k: 'epPill', x, y: at, w: pw, h: 39, r: t.isPixel ? 0 : 17, color: t.os(0.15), ...(t.edgeGlow ? { bw: 1, bc: t.accentA(0.5) } : null) })
@@ -268,18 +250,15 @@ const infoColumn = (out, d, x0, top, w, t) => {
     mb = -6
   }
 
-  if (!d.hideDescription) {
-    if (d.tagline) {
-      const lines = wrapLines(`“${d.tagline}”`, 20, 'regular', w)
-      const at = place(9, lines.length * 28, 12)
-      lines.forEach((ln, i) => text(out, `tagline${i}`, x0, at + i * 28, ln, 20, 'regular', t.os(0.7), { lh: 28, italic: true }))
-    }
-    if (d.overview) {
-      const box = overviewBox(d.overview, w)
-      // An opened box grows the header, which pushes the poster and everything under it down.
-      const at = place(12, overviewH(box, Boolean(d.overviewExpanded)), 0)
-      d.overviewAt = { x: x0, y: at, box }
-    }
+  if (d.tagline) {
+    const tag = taglineBlock(`“${d.tagline}”`, 20, 28, w)
+    tag.draw(out, x0, place(9, tag.h, 12), t.os(0.7))
+  }
+  if (!d.hideDescription && d.overview) {
+    const box = overviewBox(d.overview, 20, w, 4, Boolean(d.overviewExpanded))
+    // An opened box grows the header, which pushes the poster and everything under it down.
+    const at = place(12, overviewH(box, Boolean(d.overviewExpanded)), 0)
+    d.overviewAt = { x: x0, y: at, box }
   }
   return y + mb - top
 }
@@ -287,12 +266,6 @@ const infoColumn = (out, d, x0, top, w, t) => {
 // The overview: 20px at 1.4, plain when it fits four lines, else a box with 17px of padding and
 // Read More under it.
 const OV_LH = 28
-const overviewBox = (prose, width) => {
-  const plain = wrapLines(prose, 20, 'regular', width).length
-  const canToggle = plain > 4
-  const textW = canToggle ? width - 36 : width
-  return { canToggle, textW, lines: canToggle ? wrapLines(prose, 20, 'regular', textW).length : plain, width }
-}
 export const overviewH = (box, expanded) => {
   if (!box.canToggle) return box.lines * OV_LH
   const full = 36 + box.lines * OV_LH + 12 + 33
@@ -391,11 +364,12 @@ export const metadataCells = (item, showsCrew, showsStudios) => {
 }
 
 export const layoutMetadata = (out, cells, left, contentW, top) => {
-  rect(out, { k: 'metaBox', x: left, y: top, w: contentW, h: 100, r: 12, color: theme().os(0.03), bw: 1, bc: theme().os(0.06) })
+  const t = theme()
+  rect(out, { k: 'metaBox', x: left, y: top, w: contentW, h: 100, r: 12, ...factsPanel() })
   const cw = (contentW - 2) / cells.length
   cells.forEach((c, i) => {
     const x = left + 1 + i * cw
-    if (i < cells.length - 1) rect(out, { k: `metaSep${i}`, x: Math.round(x + cw - 1), y: top + 1, w: 1, h: 98, color: theme().os(0.15) })
+    if (i < cells.length - 1) rect(out, { k: `metaSep${i}`, x: Math.round(x + cw - 1), y: top + 1, w: 1, h: 98, color: t.outlinePanels ? t.accentA(0.8) : t.os(0.15) })
     text(out, `metaL${i}`, x + 20, top + 15, String(c.label).toUpperCase(), 15, 'bold', theme().os(0.4), { ls: 0.5 })
     const vw = cw - 40 - (i < cells.length - 1 ? 1 : 0)
     text(out, `metaV${i}`, x + 20, top + 52, clip(c.value, 19, 'regular', vw), 19, 'regular', theme().os(0.85), { maxw: vw + 20 })

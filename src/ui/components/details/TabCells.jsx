@@ -1,5 +1,5 @@
 import $L from '../../../services/i18n.js'
-import { For, createMemo, createSelector, createSignal } from 'solid-js'
+import { For, createEffect, createMemo, createSelector, createSignal, on } from 'solid-js'
 import ClassicCard from '../home/ClassicCard.jsx'
 import { classicCard } from '../home/cards.js'
 import { homeLook } from '../home/look.js'
@@ -14,7 +14,8 @@ import { pointerFocus } from '../../../app/pointer.js'
 import { rgba, theme } from '../../theme.js'
 
 // The open tab's content on Modern: media cards, cast photos, chapter and extra stills, studio logos,
-// review cards, episode rows and track rows, at the places pages/Details/modern/tabs.js gives them.
+// review cards, season headings, episode rows and track rows, at the places pages/Details/modern/tabs.js
+// gives them.
 // Only the cells near the screen are built, since a tab opens on every move along the bar.
 //
 // Focus moves spatially: Left and Right along a row, Up and Down to the nearest cell of the row above
@@ -28,7 +29,11 @@ const GONE = {
   k: '', x: 0, y: 0, w: 0, h: 0, idx: -2, name: [], role: [], pills: [], card: { type: 'poster' }, font: 'roboto', nameFont: 'roboto',
   authorFont: 'roboto', previewFont: 'roboto', overviewFont: 'roboto', iconFont: 'roboto', t: '', text: '', label: '', fill: '#00000000', color: '#00000000',
 }
-const KINDS = ['card', 'person', 'chapter', 'studio', 'review', 'episode', 'track', 'pill', 'clear', 'empty']
+// A row with a thumbnail centers its number and duration, and starts its title past the thumbnail.
+const trackTextY = (c) => (c.thumbW ? (c.h - 33) / 2 : 16)
+const trackTitleX = (c) => (c.thumbW ? 80 + c.thumbW + 18 : 80)
+
+const KINDS = ['card', 'person', 'chapter', 'studio', 'review', 'episode', 'track', 'pill', 'clear', 'empty', 'season']
 const CLEAR_EDGE = hex('#ffffff33')
 const FADE = { duration: 150 }
 
@@ -57,9 +62,10 @@ export default function TabCells(props) {
   })
   const focusIdx = () => (focused() ? cur() : -1)
   const isFocus = createSelector(focusIdx)
-  // Cards keep the default poster size, which the tab grids are laid out for.
+  // Cards keep the default poster size, which the tab grids are laid out for. A focused card keeps
+  // its size here, whatever Home does with its own.
   const cardSettings = () => ({ ...settings.all(), homeRowsPosterSize: 'default' })
-  const look = createMemo(() => ({ ...homeLook({ ...cardSettings(), homeRowsStyle: 'v1' }), plain: true }))
+  const look = createMemo(() => ({ ...homeLook({ ...cardSettings(), homeRowsStyle: 'v1' }), plain: true, zoom: false }))
   const regular = () => uiFont('regular')
   const bold = () => uiFont('bold')
   const medium = () => uiFont('medium')
@@ -107,6 +113,22 @@ export default function TabCells(props) {
     if (c && props.onCellFocus) props.onCellFocus(c)
   }
   const rowOf = (row) => focusable().filter((c) => c.row === row)
+  // Focus follows a playlist entry that moves, stays on the list when cells go, and goes up to the
+  // tabs when the last one does.
+  const entryOf = (c) => c && c.item && c.item.PlaylistItemId
+  createEffect(
+    on(focusable, (list, before) => {
+      const was = entryOf(before && before.find((c) => c.idx === cur()))
+      const moved = was && list.find((c) => entryOf(c) === was)
+      if (moved && moved.idx !== cur()) {
+        setCur(moved.idx)
+        if (focused()) notify()
+      } else if (!moved && list.length && !cell(cur())) {
+        setCur(list.reduce((to, c) => (c.idx <= cur() && c.idx > to ? c.idx : to), list[0].idx))
+        if (focused()) notify()
+      } else if (!list.length && before && before.length && focused() && props.onCellsEdge) props.onCellsEdge('up')
+    }),
+  )
   const vertical = (d) => {
     const c = current()
     if (!c) return false
@@ -242,7 +264,7 @@ export default function TabCells(props) {
         <For each={groups().person}>
           {(k) => (
             <view x={at(k).x} y={at(k).y} width={160} height={at(k).h}>
-              <view x={10} width={140} height={140} pivot={0.5} scale={isFocus(at(k).idx) ? 1.08 : 1} transition={{ scale: FADE }}>
+              <view x={10} width={140} height={140}>
                 <view x={-4} y={-4} width={148} height={148} borderRadius={74} color={t().focusA(0.6)} alpha={isFocus(at(k).idx) ? 1 : 0} transition={{ alpha: FADE }} />
                 <view width={140} height={140} borderRadius={70} color={theme().os(0.1)} />
                 <view alpha={at(k).photo ? 0 : 0.4} x={40} y={40} width={60} height={60} src="icons/d/series.webp" color={theme().onSurface} />
@@ -264,7 +286,7 @@ export default function TabCells(props) {
         <For each={groups().chapter}>
           {(k) => (
             <view x={at(k).x} y={at(k).y} width={300} height={at(k).h}>
-              <view width={300} height={168.75} pivot={0.5} scale={isFocus(at(k).idx) ? 1.05 : 1} transition={{ scale: FADE }}>
+              <view width={300} height={168.75}>
                 <view x={-4} y={-4} width={308} height={176.75} borderRadius={14} color={t().focusA(0.6)} alpha={isFocus(at(k).idx) ? 1 : 0} transition={{ alpha: FADE }} />
                 <view width={300} height={168.75} borderRadius={10} color={rgba(theme().surface, 0.6)} />
                 <view
@@ -293,7 +315,7 @@ export default function TabCells(props) {
         <For each={groups().studio}>
           {(k) => (
             <view x={at(k).x} y={at(k).y} width={240} height={at(k).h}>
-              <view width={240} height={130} pivot={0.5} scale={isFocus(at(k).idx) ? 1.05 : 1} transition={{ scale: FADE }}>
+              <view width={240} height={130}>
                 <view x={-4} y={-4} width={248} height={138} borderRadius={16} color={t().focusA(0.6)} alpha={isFocus(at(k).idx) ? 1 : 0} transition={{ alpha: FADE }} />
                 <view width={240} height={130} borderRadius={12} color={theme().os(0.1)} />
                 <view
@@ -355,17 +377,26 @@ export default function TabCells(props) {
       </view>
 
       <view>
+        <For each={groups().season}>
+          {(k) => (
+            <view x={at(k).x} y={at(k).y} width={at(k).w} height={at(k).h}>
+              <view width={at(k).w} height={at(k).h} borderRadius={12} color={theme().os(0.1)} alpha={isFocus(at(k).idx) ? 1 : 0} transition={{ alpha: FADE }} />
+              <view x={12} y={9.5} width={30} height={30} src={at(k).open ? 'icons/d/expandMore.webp' : 'icons/d/core_chevron_right.webp'} color={theme().os(0.7)} />
+              <text x={44} y={8} fontFamily={at(k).font} fontSize={22} lineHeight={33} color={theme().onSurface}>
+                {at(k).label}
+              </text>
+              <text x={at(k).countX || 0} y={8} fontFamily={regular()} fontSize={20} lineHeight={33} color={theme().os(0.38)}>
+                {at(k).count || ''}
+              </text>
+            </view>
+          )}
+        </For>
+      </view>
+
+      <view>
         <For each={groups().episode}>
           {(k) => (
-            <view
-              x={at(k).x}
-              y={at(k).y}
-              width={at(k).w}
-              height={at(k).h}
-              pivot={0.5}
-              scale={isFocus(at(k).idx) ? 1.01 : 1}
-              transition={{ scale: FADE }}
-            >
+            <view x={at(k).x} y={at(k).y} width={at(k).w} height={at(k).h}>
               <view width={at(k).w} height={at(k).h} borderRadius={14} color={theme().os(0.04)} />
               <view width={at(k).w} height={at(k).h} borderRadius={14} color={theme().os(0.1)} alpha={isFocus(at(k).idx) ? 1 : 0} transition={{ alpha: FADE }} />
               <view
@@ -468,22 +499,64 @@ export default function TabCells(props) {
                 alpha={at(k).kind === 'track' && isFocus(at(k).idx) ? 1 : 0}
                 transition={{ alpha: FADE }}
               />
-              <text x={20} y={16} fontFamily={regular()} fontSize={22} lineHeight={33} color={theme().os(0.6)}>
+              <text x={20} y={trackTextY(at(k))} fontFamily={regular()} fontSize={22} lineHeight={33} color={at(k).current ? t().accent : theme().os(0.6)}>
                 {at(k).index || ''}
               </text>
+              <view
+                alpha={at(k).thumbW ? 1 : 0}
+                x={80 + ((at(k).thumbW || 0) - (at(k).imgW || 0)) / 2}
+                y={(at(k).h - (at(k).thumbH || 0)) / 2}
+                width={at(k).imgW || 0}
+                height={at(k).thumbH || 0}
+                borderRadius={6}
+                color={theme().os(0.08)}
+                clipping
+              >
+                <view
+                  alpha={at(k).thumb ? 1 : 0}
+                  width={at(k).imgW || 0}
+                  height={at(k).thumbH || 0}
+                  src={at(k).thumb || undefined}
+                  textureOptions={{ resizeMode: { type: 'cover' } }}
+                />
+              </view>
               <text
-                x={80}
-                y={16}
+                x={trackTitleX(at(k))}
+                y={at(k).line ? 18 : trackTextY(at(k))}
                 fontFamily={at(k).titleFont || regular()}
                 fontSize={22}
                 lineHeight={33}
-                maxWidth={Math.max(1, (at(k).durationX || 0) - 100)}
+                maxWidth={Math.max(1, (at(k).artist ? at(k).artistX : at(k).durationX || 0) - 20 - trackTitleX(at(k)))}
                 maxLines={1}
                 color={theme().onSurface}
               >
                 {at(k).title || ''}
               </text>
-              <text x={at(k).durationX || 0} y={16} fontFamily={regular()} fontSize={20} lineHeight={33} color={theme().os(0.6)}>
+              <text
+                x={trackTitleX(at(k))}
+                y={51}
+                fontFamily={at(k).lineFont || regular()}
+                fontSize={18}
+                lineHeight={27}
+                maxWidth={Math.max(1, (at(k).durationX || 0) - 20 - trackTitleX(at(k)))}
+                maxLines={1}
+                color={theme().os(0.6)}
+              >
+                {at(k).line || ''}
+              </text>
+              <text
+                x={at(k).artistX || 0}
+                y={16}
+                fontFamily={at(k).artistFont || regular()}
+                fontSize={20}
+                lineHeight={33}
+                maxWidth={Math.max(1, (at(k).durationX || 0) - 40 - (at(k).artistX || 0))}
+                maxLines={1}
+                color={theme().os(0.6)}
+              >
+                {at(k).artist || ''}
+              </text>
+              <text x={at(k).durationX || 0} y={trackTextY(at(k))} fontFamily={regular()} fontSize={20} lineHeight={33} color={theme().os(0.6)}>
                 {at(k).duration || ''}
               </text>
               <view alpha={at(k).kind === 'sort' ? 1 : 0} width={at(k).w} height={at(k).h}>

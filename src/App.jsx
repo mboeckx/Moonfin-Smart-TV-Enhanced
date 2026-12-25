@@ -1,5 +1,5 @@
 import $L from './services/i18n.js'
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js'
+import { For, Show, batch, createEffect, createMemo, createSignal, lazy, on, onCleanup, onMount, untrack } from 'solid-js'
 import { activeElement } from '@solidtv/solid'
 import { useFocusManager } from '@solidtv/solid/primitives'
 import { HashRouter } from '@solidtv/solid/primitives/router'
@@ -7,22 +7,16 @@ import { Route } from '@solidjs/router'
 import NavBar from './ui/components/NavBar.jsx'
 import Toast from './ui/components/Toast.jsx'
 import Dialog from './ui/components/Dialog.jsx'
-import AccountMenu from './ui/components/shell/AccountMenu.jsx'
-import ServerMessages from './ui/components/shell/ServerMessages.jsx'
-import ShuffleOverlay from './ui/components/library/ShuffleOverlay.jsx'
-import UpdateNotification from './ui/components/shell/UpdateNotification.jsx'
 import TimesUp from './ui/components/shell/TimesUp.jsx'
 import NoConnection, { ConnectionBanner } from './ui/components/shell/NoConnection.jsx'
 import NotificationToast from './ui/components/shell/NotificationToast.jsx'
 import SeasonalTheme from './ui/components/shell/SeasonalTheme.jsx'
-import Screensaver from './ui/components/shell/Screensaver.jsx'
 import MergedCopyPicker from './ui/components/modals/MergedCopyPicker.jsx'
-import ItemMenuHost from './ui/components/modals/ItemMenuHost.jsx'
-import PartyLayer from './ui/components/party/PartyLayer.jsx'
+import ItemMenuHost, { DetailModals } from './ui/components/modals/ItemMenuHost.jsx'
 import { badgeNotes, chatNote, muteChat } from './ui/components/shell/notifications.js'
 import { PageStack, isInside } from './app/PageStack.jsx'
 import { KEY_MAP } from './app/keys.js'
-import { current, router, setRouterHooks } from './app/router.js'
+import { current, entries, router, setRouterHooks } from './app/router.js'
 import { focusNav, focusNavEntry } from './app/focus.js'
 import { focusActivePage } from './state/pages.js'
 import { Details, WatchParty } from './routes.js'
@@ -42,7 +36,7 @@ import { dismissUpdate, scheduleUpdateCheck } from './state/shell/update.js'
 import { requestExit } from './state/shell/exit.js'
 import { checkSeerr, seerrState } from './state/seerr.js'
 import { configureIncomplete } from './ui/components/livetv/incompleteSetup.js'
-import { loadSavedThemes, theme } from './ui/theme.js'
+import { theme } from './ui/theme.js'
 import { getPlatform, isVega } from './platform.js'
 import { activateApp, exitApp } from './utils/appLifecycle.js'
 import { setupPlatformLifecycle } from './services/video.js'
@@ -53,13 +47,27 @@ import { copiesOf, hasMergedCopies, mergesLibraries, rememberOpenedCopies } from
 import { findEveryCopy } from './services/mergedTitleReads.js'
 import { hasMultipleServers } from './services/multiServerManager.js'
 import * as remoteControl from './services/remoteControl.js'
+import { api } from './services/jellyfinApi.js'
 import { endSessionByServer, playsSiloSession } from './services/playback.js'
 import { roomBlocksTransport } from './services/syncPlay.js'
 import { setSiloPlaybackControlHandlers } from './services/siloPlaybackControl.js'
+import { remoteQueue } from './services/remoteQueue.js'
 import { offerRemoteSearch } from './pages/Search/remoteSearch.js'
 import { startPointer } from './app/pointer.js'
 import PointerRing from './ui/components/PointerRing.jsx'
 import { resetLibraryFilters } from './services/libraryFilterReset.js'
+import { detailSettingsStyle } from './state/themeTrees.js'
+
+// Home's first frame needs none of these, and they were a quarter of the code a TV compiled before it.
+// Each loads when it's first opened, or in the background once Home has shown (preloadNext).
+const PartyLayer = lazy(() => import('./ui/components/party/PartyLayer.jsx'))
+const ShuffleOverlay = lazy(() => import('./ui/components/library/ShuffleOverlay.jsx'))
+const AccountMenu = lazy(() => import('./ui/components/shell/AccountMenu.jsx'))
+const AvatarPicker = lazy(() => import('./ui/components/shell/AvatarPicker.jsx'))
+const ServerMessages = lazy(() => import('./ui/components/shell/ServerMessages.jsx'))
+const UpdateNotification = lazy(() => import('./ui/components/shell/UpdateNotification.jsx'))
+const Screensaver = lazy(() => import('./ui/components/shell/Screensaver.jsx'))
+const PRELOADS = [Details, DetailModals, AccountMenu, ShuffleOverlay, PartyLayer, ServerMessages, AvatarPicker, UpdateNotification, Screensaver]
 
 if (import.meta.env.VITE_LAB) import('./ui/components/shell/lab/Lab.jsx')
 
@@ -93,8 +101,10 @@ const Shell = (props) => {
   let timesUpRef
   let pickerRef
   const routePath = createMemo(() => router.state.path || '/')
+  const atPlayer = createMemo(() => routePath().indexOf('/player') === 0)
   const [overlay, setOverlay] = createSignal('')
   const [saverBuilt, setSaverBuilt] = createSignal(false)
+  const [partyLayer, setPartyLayer] = createSignal(false)
   const [notes, setNotes] = createSignal({ streamNote: null, remoteNote: null, badgeNote: null, chatNote: null })
   const refs = {}
   let toNav = false
@@ -160,6 +170,9 @@ const Shell = (props) => {
     get overlay() {
       return overlay()
     },
+    get quickLook() {
+      return Boolean(ql())
+    },
     closeOverlay,
     freshStart() {
       fresh = true
@@ -183,7 +196,9 @@ const Shell = (props) => {
       openOverlay('messages', nav)
     },
     openParty(nav = true) {
-      if (store.authenticated) openOverlay('party', nav)
+      if (!store.authenticated) return
+      setPartyLayer(true)
+      openOverlay('party', nav)
     },
     openShuffle() {
       if (store.authenticated) openOverlay('shuffle', 'shuffle')
@@ -206,6 +221,8 @@ const Shell = (props) => {
       app.openMessages(false)
     },
     async onAccountMenu(action, account) {
+      // The avatar picker replaces the account menu, and Back in it returns focus to the nav.
+      if (action === 'avatar') return openOverlay('avatar', true)
       closeOverlay()
       if (action === 'close') return
       if (action === 'addUser' || action === 'addServer') return router.to('/login', { mode: action }, { inHistory: false })
@@ -250,8 +267,7 @@ const Shell = (props) => {
     showEndedOnServer(reason) {
       setNote('remoteNote', { key: Date.now(), title: $L('Playback was ended on the Silo server.'), body: reason })
     },
-    // shortcut: there's no Seerr settings stream (state/seerr.js), so nothing calls this. Call it with
-    // the stream's seerrNotification events once there is one.
+    // The plugin's notifications as they arrive (state/serverEvents.js).
     showStreamNotification(event) {
       const title = event && typeof event.title === 'string' ? event.title : ''
       const body = event && typeof event.body === 'string' ? event.body : ''
@@ -329,8 +345,19 @@ const Shell = (props) => {
   // belongs to its screen's stack entry, so leaving the screen puts it away and coming back brings
   // it back.
   const [ql, setQl] = createSignal(null)
+  // A put-away drawer stays built and hidden, so coming back to its screen doesn't load it again.
+  const [qlParked, setQlParked] = createSignal(null)
   let qlBypass = false
-  let qlParked = null
+  // Every title in the chain keeps its own drawer mounted, the covered ones too.
+  const drawers = createMemo(() => {
+    const stack = []
+    for (let q = ql() || qlParked(); q; q = q.previous) stack.unshift(q)
+    return stack
+  })
+  const focusDrawer = (q) => {
+    const n = q && q.node
+    if (n) (n.children[0] || n).setFocus()
+  }
   const quickLookFor = (to) => {
     if (qlBypass) {
       qlBypass = false
@@ -341,17 +368,19 @@ const Shell = (props) => {
     // A title only in Seerr (/seerr/item/:mediatype/:id) opens in the drawer too. A book opened from
     // its series is never drawn there, and keeps the series for its page.
     const seerr = /^\/seerr\/item\/(tv|movie)\/(\d+)/.exec(path)
-    if ((!seerr && path.indexOf('/details/') !== 0) || s.detailScreenStyle !== 'v8' || isKidsMode(s) || (to.data && to.data.bookSeries)) return false
+    if ((!seerr && path.indexOf('/details/') !== 0) || detailSettingsStyle(s) !== 'v8' || isKidsMode(s) || (to.data && to.data.bookSeries)) return false
     if (/^\/(details|person|player|seerr\/item)/.test(routePath())) return false
     const id = seerr ? seerr[2] : to.params && to.params.id
     if (!id) return false
-    setQl({ id, mt: seerr ? seerr[1] : '', server: to.data && to.data.server, autoPlay: Boolean(to.data && to.data.autoPlay), entry: current(), previous: untrack(ql) })
+    setQl({ id, mt: seerr ? seerr[1] : '', server: to.data && to.data.server, autoPlay: Boolean(to.data && to.data.autoPlay), resume: to.data && to.data.resume, entry: current(), previous: untrack(ql) })
     return true
   }
   const closeQuickLook = () => {
     const q = untrack(ql)
-    setQl((q && q.previous) || null)
-    if (!untrack(ql)) focusActivePage()
+    const back = (q && q.previous) || null
+    setQl(back)
+    if (back) focusDrawer(back)
+    else focusActivePage()
   }
   // Open full page swaps the drawer for the title's page, and a season's page opens over the
   // drawer, which comes back with Back.
@@ -365,13 +394,20 @@ const Shell = (props) => {
   const quickLookAfter = () => {
     const entry = current()
     const q = untrack(ql)
+    const parked = untrack(qlParked)
     if (q && entry !== q.entry) {
-      qlParked = q
-      setQl(null)
-    } else if (!q && qlParked && entry === qlParked.entry) {
-      setQl(qlParked)
-      qlParked = null
-    }
+      batch(() => {
+        setQlParked(q)
+        setQl(null)
+      })
+    } else if (!q && parked && entry === parked.entry) {
+      batch(() => {
+        setQl(parked)
+        setQlParked(null)
+      })
+      // The title is already loaded, so nothing else gives the drawer its focus back.
+      focusDrawer(parked)
+    } else if (!q && parked && untrack(entries).indexOf(parked.entry) < 0) setQlParked(null)
   }
 
   setRouterHooks({
@@ -385,6 +421,8 @@ const Shell = (props) => {
         return false
       }
       if (KIDS_BLOCKED.test(to.path) && isKidsMode(settings.all())) return '/home'
+      // In Kids Mode the nav's Search opens My Shows. A query or Say it still means search.
+      if (to.path === '/search' && !(to.data && Object.keys(to.data).length) && isKidsMode(settings.all())) return { path: '/kids/shows', data: { fromSearch: true } }
       // Silo with requests off has nothing to discover, only its issues.
       if (to.path === '/seerr' && seerrState().issuesOnly) return '/seerr/requests'
     },
@@ -436,15 +474,20 @@ const Shell = (props) => {
     ),
   )
 
-  // Details loads in the background once Home has shown and the remote has been still a moment.
-  // Compiling it holds the main thread on webOS for a second or two, which a key press would wait out.
+  // What launch left out loads in the background once Home has shown, one at a time and only while the
+  // remote has been still a moment. Compiling Details holds the main thread on webOS for a second or
+  // two, which a key press would wait out.
   let keyAt = 0
-  const preloadDetails = () => {
+  const preloadNext = (i = 0) => {
+    if (i >= PRELOADS.length) return setPartyLayer(true)
     if (GATE_ROUTES.indexOf(routePath()) < 0 && Date.now() - keyAt > 1500) {
-      Details.preload().catch((e) => console.warn('[app] details preload', e))
+      PRELOADS[i]
+        .preload()
+        .catch((e) => console.warn('[app] preload', e))
+        .then(() => setTimeout(() => preloadNext(i + 1), 50))
       return
     }
-    setTimeout(preloadDetails, 1000)
+    setTimeout(() => preloadNext(i), 1000)
   }
   // Ahead of the focus manager, so the key that wakes the screensaver goes no further. While Time's
   // up shows, a page that opened under it may have taken focus, so it takes it back first.
@@ -463,11 +506,10 @@ const Shell = (props) => {
     }
   }
   onMount(() => {
-    loadSavedThemes()
     onAchievementsChange(onAchievements)
     window.addEventListener('keydown', onKey, true)
     onCleanup(startPointer())
-    afterHomeReady().then(preloadDetails)
+    afterHomeReady().then(() => preloadNext())
     startIdle()
     startConnection()
     // A Smart Hub tile's title opens once someone is past the gates.
@@ -489,12 +531,32 @@ const Shell = (props) => {
           if (!store.authenticated || shellBusy()) return search.close()
           offerRemoteSearch(search)
           store.navSection = 'search'
-          router.to('/search')
+          router.to('/search', { remote: true })
         },
-        // shortcut: playing and queueing sent from another client do nothing. Wire these to the
+        // PlayNow opens a channel the way the guide does and starts music in the music player, either one in
+        // place of an open player so Back doesn't return to it.
+        // shortcut: only a Live TV channel or music plays, and queueing does nothing. Wire the rest to the
         // player and audioPlayer to support remote play.
-        playItems() {},
+        async playItems(itemIds, { startIndex, startPositionTicks, isCurrent }) {
+          const canPlay = () =>
+            isCurrent() && store.authenticated && store.serverType === 'jellyfin' &&
+            !shellBusy() && !isKidsMode(settings.all()) && !roomBlocksTransport()
+          if (!canPlay()) return
+          const res = await api.getItems({ Ids: itemIds.join(',') }).catch(() => null)
+          const found = (res && res.Items) || []
+          if (!canPlay()) return
+          const queue = remoteQueue(itemIds, found, startIndex)
+          const channelId = itemIds[startIndex] || itemIds[0]
+          const tunes = found.some((item) => item.Id === channelId && item.Type === 'TvChannel')
+          if (!queue && !tunes) return
+          wake()
+          const replace = { replace: atPlayer() || routePath() === '/nowplaying' }
+          if (tunes) return router.to(`/player/${channelId}`, { live: true }, replace)
+          router.to('/nowplaying', {}, replace)
+          audioPlayer.play(queue.tracks, queue.index, startPositionTicks)
+        },
         queueItems() {},
+        music: audioPlayer.transport,
       },
     })
     // Silo's playback control lane runs its commands the way a Jellyfin remote's are run.
@@ -536,24 +598,32 @@ const Shell = (props) => {
       width={1920}
       height={1080}
       onBack={onBack}
-      onPlay={() => audioPlayer.audio.active && !audioPlayer.audio.playing && audioPlayer.toggle()}
-      onPause={() => audioPlayer.audio.playing && audioPlayer.toggle()}
-      onPlayPause={() => audioPlayer.toggle()}
-      onStop={() => audioPlayer.audio.active && audioPlayer.stop()}
+      onPlay={audioPlayer.transport.resume}
+      onPause={audioPlayer.transport.pause}
+      onPlayPause={audioPlayer.transport.playPause}
+      onStop={audioPlayer.transport.stop}
     >
       {props.children}
       <SeasonalTheme layer="particles" on={seasonalOn()} />
       <NavBar show={chrome()} hidden={!store.navVisible} />
       <SeasonalTheme layer="follower" on={seasonalOn()} />
       <view id="overNav" width={1920} height={1080} />
-      <PartyLayer atPlayer={routePath().indexOf('/player') === 0} />
+      <view>
+        <Show when={partyLayer() || atPlayer()}>
+          <PartyLayer atPlayer={atPlayer()} />
+        </Show>
+      </view>
       {/* Quick Look's drawer. It holds focus while its title loads, so presses that land under the
           drawer stay in it, and Back closes it. */}
       <view>
-        <Show when={ql()} keyed>
+        <For each={drawers()}>
           {(q) => (
             <view
-              ref={(n) => n.setFocus()}
+              ref={(n) => {
+                q.node = n
+                if (untrack(ql) === q) n.setFocus()
+              }}
+              alpha={ql() === q ? 1 : 0}
               width={1920}
               height={1080}
               onUp={() => true}
@@ -571,18 +641,25 @@ const Shell = (props) => {
                 mediatype={q.mt}
                 server={q.server}
                 quickLook
+                parked={ql() !== q}
                 autoPlay={q.autoPlay}
+                resume={q.resume}
                 onAutoPlayed={() => (q.autoPlay = false)}
                 onQuickLookClose={closeQuickLook}
                 onQuickLookFull={quickLookFullPage}
               />
             </view>
           )}
-        </Show>
+        </For>
       </view>
       <view>
         <Show when={overlay() === 'account'}>
           <AccountMenu ref={keep('account')} onAccountMenu={app.onAccountMenu} />
+        </Show>
+      </view>
+      <view>
+        <Show when={overlay() === 'avatar'}>
+          <AvatarPicker ref={keep('avatar')} onClose={closeOverlay} />
         </Show>
       </view>
       <view>

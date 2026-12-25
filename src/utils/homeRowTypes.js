@@ -232,6 +232,10 @@ export const rowTypeId = (row) => {
   return id === 'continue-nextup' ? 'resume' : id
 }
 
+// The copies rowSettings made, by settings object. Rows drawn alike share one, since copying every
+// setting for each row is slow on webOS 3.
+const rowLooks = new WeakMap()
+
 // Settings [s] as Home's row helpers read them for row [id]: its type as the old single style, and
 // its details as the overlay switch. A Classic My Media row in a Modern or Carousel Home keeps the
 // still thumbnails it had there with Modern cards off. Music and My Media keep their short info.
@@ -240,7 +244,10 @@ export const rowSettings = (s, rt, id) => {
   const still = kind === 'classic' && MY_MEDIA_ROWS.indexOf(id) >= 0 && rt.all.type !== 'classic'
   const details = kind === 'classic' ? detailsFor(rt, id) : skipsCarousel(id) || detailsFor(rt, id)
   const style = kind === 'classic' && !still ? 'v1' : kind === 'carousel' && details ? 'carousel' : 'v2'
-  return { ...s, homeRowsStyle: style, homeRowOverlay: details, modernCardsOnMyMediaRow: kind !== 'classic' }
+  const looks = rowLooks.get(s) || {}
+  rowLooks.set(s, looks)
+  const key = `${kind === 'classic'}|${style}|${details}`
+  return looks[key] || (looks[key] = { ...s, homeRowsStyle: style, homeRowOverlay: details, modernCardsOnMyMediaRow: kind !== 'classic' })
 }
 
 // Whether All rows or a row with a type of its own is drawn as [test] says, from its kind and
@@ -251,12 +258,15 @@ export const anyRowIs = (rt, test) =>
 // Whether row [id] shows its focused item's details in the band at the top of Home.
 export const showsBand = (rt, id) => kindFor(rt, id) === 'classic' && detailsFor(rt, id)
 
+// Whether All rows are Classic with details, which puts the info area above them.
+export const allRowsBand = (rt) => rt.all.type === 'classic' && rt.all.details
+
 // Whether every row on Home shows the band, so the space between rows is the band's. With no row
 // on, All rows' look decides.
 export const everyRowShowsBand = (s) => {
   const rt = rowTypesOf(s)
   const on = (s.homeRows || []).filter((r) => r.enabled)
-  return on.length ? on.every((r) => showsBand(rt, r.id)) : rt.all.type === 'classic' && rt.all.details
+  return on.length ? on.every((r) => showsBand(rt, r.id)) : allRowsBand(rt)
 }
 
 // Whether a row on Home gets its padding from the slider All rows don't use: a Classic row on a

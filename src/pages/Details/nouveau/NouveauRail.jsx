@@ -4,6 +4,7 @@ import { hex } from '../../../ui/color.js'
 import { holdPress } from '../../../utils/longPress.js'
 import { byKey } from '../../../ui/components/details/keyed.js'
 import StillLabels from '../../../ui/components/details/StillLabels.jsx'
+import StatusDot from '../../../ui/components/seerr/StatusDot.jsx'
 import { railShift } from './geometry.js'
 import { pointerFocus } from '../../../app/pointer.js'
 import { rgba, theme } from '../../../ui/theme.js'
@@ -12,13 +13,11 @@ import { rgba, theme } from '../../../ui/theme.js'
 // the focused card 50px clear of either edge.
 //
 // Props: `rail` (from rails.js), `view` (the track's width), `tokens`, `x`, `y`. Left off the first
-// card calls onRailEdge(node, 'left'), which hands it to a docked nav or wraps to the last card
-// (node.wrap()), and Right off the last wraps to the first, but an episode's artwork stays. Enter
-// calls onRailSelect(rail, card, half) and a held Enter on a rail with a menu calls
-// onRailLong(rail, card). Every move calls onRailFocus(rail, card). Only the cards near the visible
-// track are built. Its node has current(), count(), go(i), wrap(), half() and reset().
+// card calls onRailEdge('left'). Enter calls onRailSelect(rail, card, half) and a held Enter on a
+// rail with a menu calls onRailLong(rail, card). Every move calls onRailFocus(rail, card). Only the
+// cards near the visible track are built. Its node has current(), half() and reset().
 const WINDOW = 600
-const NO_RAIL = { cards: [], title: '', titleFont: 'roboto', trackY: 0, trackH: 40, h: 0, total: 0, startIndex: 0 }
+const NO_RAIL = { cards: [], title: '', titleFont: 'roboto', trackY: 0, trackH: 0, h: 0, total: 0, startIndex: 0 }
 const GONE = {
   k: '',
   idx: -1,
@@ -32,6 +31,7 @@ const GONE = {
   placeholder: '',
   placeholderFont: 'roboto',
   progress: 0,
+  dot: null,
   title: '',
   titleFont: 'roboto',
   subtitle: '',
@@ -40,6 +40,10 @@ const GONE = {
   nextUp: false,
   nextUpW: 0,
   nextUpLabel: '',
+  played: false,
+  num: '',
+  numFont: 'roboto',
+  numW: 0,
   item: null,
   detailsY: 0,
   detailsH: 0,
@@ -74,13 +78,13 @@ export default function NouveauRail(props) {
   const bold = () => uiFont('bold')
   const regular = () => uiFont('regular')
   const isFocus = createSelector(() => (focused() ? cur() : -1))
-  // An episode card has two halves: the artwork plays it and the block under it opens it. Only the
-  // wrap off the first card reaches a block, the blocks then step along, and Right off the last
-  // block wraps to the first artwork.
+  // An episode card has two halves: the artwork plays it and the block under it opens it. Down from
+  // the artwork reaches the block, Down again leaves the rail and Up goes back. The rail is always
+  // entered on an artwork.
   const [half, setHalf] = createSignal('art')
   const wide = () => r().cards.length > 0 && r().cards[0].kind === 'landscape'
   const trackW = () => Math.max(r().total, w())
-  const cardH = () => Math.max(0, r().trackH - 40)
+  const cardH = () => r().trackH
 
   const shown = createMemo(() => {
     const from = shift() - WINDOW
@@ -139,14 +143,8 @@ export default function NouveauRail(props) {
       ref={(n) => {
         node = n
         n.current = current
-        n.count = () => r().cards.length
-        n.go = go
         n.reset = reset
         n.half = half
-        n.wrap = () => {
-          if (wide()) setHalf('details')
-          go(r().cards.length - 1)
-        }
         if (props.ref) props.ref(n)
       }}
       x={props.x || 0}
@@ -160,20 +158,30 @@ export default function NouveauRail(props) {
           notify()
         } else {
           hold.cancel()
+          setHalf('art')
         }
+      }}
+      onDown={() => {
+        if (!wide() || half() === 'details') return false
+        setHalf('details')
+        reveal()
+        notify()
+        return true
+      }}
+      onUp={() => {
+        if (half() !== 'details') return false
+        setHalf('art')
+        reveal()
+        notify()
+        return true
       }}
       onLeft={() => {
         if (cur() > 0) go(cur() - 1)
-        else if (half() === 'art' && props.onRailEdge) props.onRailEdge(node, 'left')
+        else if (half() === 'art' && props.onRailEdge) props.onRailEdge('left')
         return true
       }}
       onRight={() => {
-        const n = r().cards.length
-        if (cur() < n - 1) go(cur() + 1)
-        else if (half() === 'details') {
-          setHalf('art')
-          go(0)
-        } else if (n && !wide()) go(0)
+        if (cur() < r().cards.length - 1) go(cur() + 1)
         return true
       }}
       onEnter={() => {
@@ -204,7 +212,7 @@ export default function NouveauRail(props) {
         {r().title}
       </text>
       <view y={r().trackY} width={w()} height={r().trackH} clipping>
-        <view transition={SLIDE} x={-shift()} y={20} width={trackW()} height={cardH()}>
+        <view transition={SLIDE} x={-shift()} width={trackW()} height={cardH()}>
           <view width={trackW()} height={cardH()} pointerChildRing onPointerChildClick={(i) => pick(posters, i)}>
             <For each={posters.keys()}>
               {(k) => {
@@ -251,6 +259,7 @@ export default function NouveauRail(props) {
                     <view alpha={c().progress > 0 ? 1 : 0} x={1} y={1 + c().artH - 4} width={c().artW} height={4} color={theme().os(0.25)}>
                       <view width={c().artW * c().progress} height={4} color={t().accent} />
                     </view>
+                    <StatusDot dot={c().dot} x={1 + c().artW - 30} y={11} size={20} />
                     <text
                       x={1}
                       y={c().artH + 11 + 1.5}
@@ -329,7 +338,24 @@ export default function NouveauRail(props) {
                         {c().nextUpLabel}
                       </text>
                     </view>
-                    <StillLabels x={1} y={1} w={c().artW} h={c().artH} item={c().item} top={c().nextUp ? 36 : 8} />
+                    <view alpha={c().num ? 1 : 0} x={10} y={c().artH - 9 - 39} width={c().numW} height={39} borderRadius={19.5} color="#0000004d" border={{ width: 1, color: hex(theme().os(0.16)) }}>
+                      <text x={10} y={4.5} fontFamily={c().numFont} fontSize={13} lineHeight={33} letterSpacing={0.7} color={theme().os(0.88)}>
+                        {c().num}
+                      </text>
+                    </view>
+                    <view alpha={c().played ? 1 : 0} x={1 + c().artW - 9 - 32} y={9} width={32} height={32} borderRadius={16} color={t().badgeWatched || t().accent}>
+                      <view x={6} y={6} width={20} height={20} src="icons/d/watched.webp" color={t().onBadge || '#ffffffff'} />
+                    </view>
+                    <StillLabels
+                      x={1}
+                      y={1}
+                      w={c().artW}
+                      h={c().artH}
+                      item={c().item}
+                      top={c().nextUp ? 36 : 8}
+                      topRight={c().played ? 46 : 8}
+                      bottom={c().num ? 56 : 8}
+                    />
                     <view
                       alpha={isFocus(c().idx) && half() === 'art' ? 1 : 0}
                       width={c().w + 2}

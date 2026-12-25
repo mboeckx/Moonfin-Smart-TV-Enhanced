@@ -97,7 +97,7 @@ const rows = [{ id: 'resume', readHead: () => {}, hasMore: true, items: [{ Id: '
 saveBrowseCache(rows, [{ Id: 'lib1' }], [{ Id: 'f' }], { serverUrl: 'http://s', userId: 'u' })
 memoryCache.featuredConfigKey = 'later'
 await timers.shift()()
-const saved = store.browse_cache_v6
+const saved = store.browse_cache_v7
 assert.equal(saved.featuredConfigKey, 'bar-key')
 assert.equal(saved.rowConfigKey, 'merged-recent')
 assert.equal(saved.recentAt, 1234)
@@ -109,12 +109,16 @@ const kept = saved.rowData[0].items[1]
 assert.deepEqual([kept.SeriesPrimaryImageTag, kept.ParentPrimaryImageItemId, kept.ParentPrimaryImageTag], ['tag', 'season1', 'seasonTag'])
 saveBrowseCache(rows, [{ Id: 'lib1' }], [], { serverUrl: 'http://s', userId: 'u' })
 assert.equal(timers.length, 0)
+// An episode's range changing is a new set of rows even when nothing else moved.
+episode.IndexNumberEnd = 5
+saveBrowseCache(rows, [{ Id: 'lib1' }], [], { serverUrl: 'http://s', userId: 'u' })
+assert.equal(timers.length, 1)
 globalThis.setTimeout = realSet
 
 // Rows saved before episodes kept their poster fields are dropped on load, so poster rows are fetched again.
-store.browse_cache_v5 = { userId: 'u' }
+store.browse_cache_v6 = { userId: 'u' }
 await loadBrowseCache('http://s', 'u')
-assert.equal(store.browse_cache_v5, undefined)
+assert.equal(store.browse_cache_v6, undefined)
 // Another server's or user's copy is no answer, and clearing drops it.
 assert.equal(await loadBrowseCache('http://s', 'other'), null)
 assert.equal((await loadBrowseCache('http://s', 'u')).userId, 'u')
@@ -124,9 +128,16 @@ assert.equal(await loadBrowseCache('http://s', 'u'), null)
 assert.equal(rowConfigKey({}), 'per-library')
 assert.equal(rowConfigKey({ mergeRecentRowsByType: true, recentlyReleasedSeriesType: 'episodes', hideWatchedInRecentRows: true }), 'merged-recent:episodes:hide-watched')
 assert.equal(rowConfigKey({ recentlyReleasedSeriesType: 'series' }), 'per-library')
-assert.equal(featuredConfigKey({ featuredItemCount: 20 }), JSON.stringify([false, false, 'random', 'default', null, 20, null, null, null, false, [], [], [], [], false, false]))
+// A card hidden on this device changes the key, so the rows read before the hide aren't restored.
+const hiddenOne = rowConfigKey({ hiddenContinueWatchingItems: '{"a":"2026-01-01T00:00:00.000Z"}' })
+assert.ok(hiddenOne.startsWith('per-library:hidden-'))
+assert.notEqual(hiddenOne, rowConfigKey({ hiddenContinueWatchingItems: '{"a":"2026-01-01T00:00:00.000Z","b":"2026-01-02T00:00:00.000Z"}' }))
+assert.notEqual(hiddenOne, rowConfigKey({ hiddenNextUpSeries: '{"a":"2026-01-01T00:00:00.000Z"}' }))
+assert.equal(rowConfigKey({ hiddenContinueWatchingItems: { a: '2026-01-01T00:00:00.000Z' } }), hiddenOne)
+assert.equal(featuredConfigKey({ featuredItemCount: 20 }), JSON.stringify([false, false, 'random', 'default', null, 20, null, null, null, false, [], [], [], [], false, false, null]))
 assert.notEqual(featuredConfigKey({ mediaBarSortOrder: 'dateAddedDesc' }), featuredConfigKey({}))
 assert.notEqual(featuredConfigKey({ mediaBarFollowedFirst: true }), featuredConfigKey({}))
+assert.notEqual(featuredConfigKey({ syncProfile: 'global' }), featuredConfigKey({ syncProfile: 'tv' }))
 assert.ok(!hasDynamicRowConfig({ homeRows: [{ id: 'resume', enabled: true }] }))
 assert.ok(hasDynamicRowConfig({ displayGenresRows: true }))
 assert.ok(hasDynamicRowConfig({ homeRows: [{ id: 'sinceyouwatched1', enabled: true }] }))

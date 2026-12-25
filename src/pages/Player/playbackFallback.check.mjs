@@ -43,6 +43,10 @@ assert.equal(t3.tier2, false)
 assert.equal(t3.message, 'Transcoding failed after retry. Try restarting the app.')
 assert.equal(web({ playMethod: 'Transcode', forceHlsJs: true, hlsRetries: 1 }), 'fail')
 assert.equal(web({ playMethod: 'Transcode', hlsSupported: false }), 'fail')
+// A channel whose converted stream never started goes to live recovery, once the tiers are used up.
+assert.deepEqual(errorStep({ isLive: true, playMethod: 'Transcode', triedTranscode: true, code: -1 }), { step: 'recover', trigger: 'start-error' })
+assert.equal(web({ isLive: true, playMethod: 'Transcode' }), 'h264')
+assert.equal(web({ isLive: true }), 'transcode')
 assert.equal(errorMessage(1), 'Playback was aborted.')
 assert.equal(errorMessage(2), 'A network error occurred. Check your connection.')
 assert.equal(errorMessage(9), 'An unknown playback error occurred.')
@@ -60,6 +64,9 @@ assert.equal(tz({ played: false }), 'transcode')
 assert.equal(tz({ triedTranscode: true }), 'fail')
 assert.equal(tz({ playMethod: 'Transcode', played: true }), 'fail')
 assert.equal(errorStep({ tizen: true, playMethod: 'Transcode' }).message, 'Playback failed. The file format may not be supported.')
+// A stalled direct stream skips the reconnect and the reopen.
+assert.equal(tz({ stalled: true, played: true, canReconnect: true }), 'transcode')
+assert.equal(tz({ stalled: true, played: true, triedTranscode: true }), 'reopen')
 
 // A Silo copy's buffer comes from a 100 MB budget, three quarters ahead.
 assert.deepEqual(copyBufferSeconds(0), { ahead: 30, behind: 30 })

@@ -71,7 +71,7 @@
     "Autoplay Next Episode": "Volgende aflevering automatisch afspelen",
     "Backdrops": "Achtergronden",
     "Background Backdrops": "Achtergrond Achtergronden",
-    "Banner": "Banier",
+    "Media bar style": "Banier",
     "Behavior": "Gedrag",
     "Book Playlists": "Boekafspeellijst",
     "Books": "Boeken",
@@ -778,7 +778,7 @@
     "People": "Mensen",
     "Playback Information": "Afspeelinformatie",
     "Show Favorites Button": "Knop Favorieten tonen",
-    "Show Libraries in Toolbar": "Bibliotheken weergeven in de werkbalk",
+    "Show Libraries Button": "Bibliotheken weergeven in de werkbalk",
     "Stereo": "Stereo",
     "Unknown": "Onbekend",
     "Logs": "Logboeken",
@@ -1285,5 +1285,10 @@
     "This theme couldn't be loaded.": "Dit thema kon niet worden geladen.",
     "Syncing playback to {groupName}": "Afspelen synchroniseren met {groupName}",
     "SyncPlay Group": "SyncPlay-groep",
-    "Options": "Opties"
+    "Options": "Opties",
+    "Replay": "Opnieuw afspelen",
+    "Born {date}": "Geboren {date}",
+    "Died {date}": "Overleden {date}",
+    "Age {age}": "Leeftijd {age}",
+    "Track {number}": "Nummer {number}"
 }

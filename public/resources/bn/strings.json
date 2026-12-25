@@ -68,7 +68,7 @@
     "Backdrops": "ব্যাকড্রপ",
     "Background Backdrops": "ব্যাকগ্রাউন্ড ব্যাকড্রপ",
     "Background Color": "পটভূমির রঙ",
-    "Banner": "ব্যানার",
+    "Media bar style": "ব্যানার",
     "Behavior": "আচরণ",
     "Biography": "জীবনী",
     "Bitrate": "বিটরেট",
@@ -553,7 +553,7 @@
     "Show Genres Button": "ধরন বোতাম দেখান",
     "Show Genres rows in Home Sections.": "হোম সেকশনে জেনারের সারি দেখান।",
     "Show Less": "কম দেখান",
-    "Show Libraries in Toolbar": "টুলবারে লাইব্রেরি দেখান",
+    "Show Libraries Button": "টুলবারে লাইব্রেরি দেখান",
     "Show MDBList and TMDB ratings": "MDBList এবং TMDB রেটিং দেখান",
     "Show Media Details": "মিডিয়ার বিস্তারিত দেখান",
     "Show More": "আরও দেখান",
@@ -1034,5 +1034,10 @@
     "This theme couldn't be loaded.": "এই থিমটি লোড করা যায়নি।",
     "Syncing playback to {groupName}": "{groupName} এ প্লেব্যাক সিঙ্ক করা হচ্ছে",
     "SyncPlay Group": "SyncPlay গ্রুপ",
-    "Options": "অপশন"
+    "Options": "অপশন",
+    "Replay": "আবার চালান",
+    "Born {date}": "জন্ম {date}",
+    "Died {date}": "মারা গেছেন {date}",
+    "Age {age}": "বয়স {age}",
+    "Track {number}": "{number} ট্র্যাক করুন"
 }

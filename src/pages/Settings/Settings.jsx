@@ -1,12 +1,12 @@
 import $L from '../../services/i18n.js'
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, lazy, on, onCleanup, onMount, untrack } from 'solid-js'
 import { router } from '../../app/router.js'
 import { showPageUnder } from '../../app/PageStack.jsx'
 import { OverNav } from '../../ui/layers.jsx'
 import { getStore } from '../../state/store.js'
 import * as settings from '../../state/settings.js'
 import { pageTimers } from '../../ui/components/library/pageKit.js'
-import { uiFont, faceDy, textReady, textWidth as uiWidth, themeSpacing } from '../../ui/text.js'
+import { fontScale, uiFont, faceDy, textReady, textWidth as uiWidth, themeSpacing } from '../../ui/text.js'
 import { theme } from '../../ui/theme.js'
 import { highMs, perfTier } from '../../ui/tier.js'
 import Keyboard from '../../ui/components/Keyboard.jsx'
@@ -17,7 +17,6 @@ import SettingsList from '../../ui/components/settings/SettingsList.jsx'
 import OptionsDialog from '../../ui/components/settings/OptionsDialog.jsx'
 import ChecklistDialog from '../../ui/components/settings/ChecklistDialog.jsx'
 import ClearDataDialog from '../../ui/components/settings/ClearDataDialog.jsx'
-import LivePreview from '../../ui/components/settings/LivePreview.jsx'
 import { dp, textWidth } from '../../ui/components/settings/look.js'
 import { palette } from '../../ui/components/settings/palette.js'
 import { layoutRows, setColumnWidth, COLUMN_W } from '../../ui/components/settings/layoutRows.js'
@@ -39,6 +38,9 @@ import { fx } from '../../ui/components/settings/fx.js'
 //
 // The screen modules (screens/*.js, settingsCtx.js) call the page through `page` below.
 
+// The previews are most of this screen's code, so they load once the list is up.
+const LivePreview = lazy(() => import('../../ui/components/settings/LivePreview.jsx'))
+
 const PANEL_X = dp(32)
 const PILL_FS = dp(15)
 const PILL_PAD_X = dp(16)
@@ -55,6 +57,8 @@ const PREVIEW_X = 828.1
 const EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'
 const TOAST_EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)'
 const FADE_MS = 220
+// Longer than the gap between the presses a held key sends.
+const PREVIEW_REST_MS = 200
 // The Friends drawer, which is Settings opened on one screen at the right edge.
 const DRAWER_W = dp(420)
 const DRAWER_R = [dp(16), 0, 0, dp(16)]
@@ -89,6 +93,8 @@ export default function Settings(props) {
   const [leaveX, setLeaveX] = createSignal(0)
   const [leaveMs, setLeaveMs] = createSignal(0)
   const [loaded, setLoaded] = createSignal(0)
+  // What the preview draws, which follows the screen once the presses stop.
+  const [seen, setSeen] = createSignal(null)
   const [tick, setTick] = createSignal(0)
   const [kbFrom, setKbFrom] = createSignal('')
   const [clearAsk, setClearAsk] = createSignal(null)
@@ -134,7 +140,6 @@ export default function Settings(props) {
     return SETTINGS_SCHEMA.filter((c) => !c.when || c.when({ settings: all })).map((c) => ({ id: c.id, label: resolve(c.label) }))
   })
   const heading = $L('Settings')
-  const t = () => theme()
   // The title, the pill and the search field across the top, laid out as a flex row would: the
   // search gives up its width well before the pill does. They take the theme's face.
   const top = createMemo(() => {
@@ -300,14 +305,31 @@ export default function Settings(props) {
   // Rebuilds the screen after a change that isn't a setting.
   const refresh = () => setTick(tick() + 1)
 
+  // The saved settings with what an editor holds until it closes laid over them.
+  const edited = createMemo(() => {
+    tick()
+    const view = base()
+    const handler = view && SCREENS[view.view]
+    const edits = handler && handler.edits && handler.edits(page, view)
+    return edits ? { ...s(), ...edits } : s()
+  })
+  const looking = createMemo(() => ({ sid: rowSid(), trying: trying(), s: edited(), scene: scene() }))
+  // Drawing the preview can take longer than the gap between presses, so it waits for a pause and
+  // the list never waits on it.
+  let rest
+  const showNext = () => {
+    clearTimeout(rest)
+    rest = setTimeout(() => setSeen(looking()), PREVIEW_REST_MS)
+  }
+  createEffect(on(looking, showNext, { defer: true }))
+  onCleanup(() => clearTimeout(rest))
+  const describe = (sid, all) => describeRow(sid, all, ctx(), (base() || {}).returnFocusTo)
   const described = createMemo(() => {
-    const sid = rowSid()
+    const { sid, s: all, trying: tr } = seen() || {}
     if (!sid) return null
-    const all = s()
-    const row = describeRow(sid, all, ctx())
+    const row = describe(sid, all)
     if (!row) return null
     // Judged with the value a picker is trying, as the preview draws it.
-    const tr = trying()
     const judged = tr && tr.key === row.key ? { ...all, [row.key]: tr.value } : all
     const blocked = row.key ? rowOptionsBlockedReason(row.key, judged, ctx().hasMultipleServers) : null
     return blocked ? { ...row, blocked } : row
@@ -321,14 +343,14 @@ export default function Settings(props) {
   })
   const tryingHere = () => {
     const row = described()
-    const tr = trying()
-    return !!(tr && row && tr.key === row.key)
+    const tr = row && seen().trying
+    return !!(tr && tr.key === row.key)
   }
   // The value a picker has focus on, which the preview draws before it's saved.
-  const tried = createMemo(() => (tryingHere() ? { [trying().key]: trying().value } : null))
+  const tried = createMemo(() => (tryingHere() ? { [seen().trying.key]: seen().trying.value } : null))
   const live = () => {
     const row = described()
-    return tryingHere() ? trying().index : row ? row.saved : -1
+    return tryingHere() ? seen().trying.index : row ? row.saved : -1
   }
 
   // A pushed screen slides in over the one it opened from, on every tier but the lowest.
@@ -450,7 +472,7 @@ export default function Settings(props) {
     if (stop && stop.onFocus) stop.onFocus(page)
     // A custom row like Check for Updates has no description, so the inspector clears instead of keeping the last row.
     setRowSid(sid)
-    const row = describeRow(sid, s(), ctx())
+    const row = describe(sid, s())
     if (!row) return
     const next = sceneOfRow(row)
     if (next) setScene(next)
@@ -606,7 +628,7 @@ export default function Settings(props) {
   }
 
   const toChips = () => {
-    if (!previewRef) return
+    if (!previewRef || top().kids) return
     setZone('chips')
     setTrying(null)
     previewRef.setFocus()
@@ -635,6 +657,14 @@ export default function Settings(props) {
     if (!stop) return { x: 80, y: 250, w: 681, h: 67 }
     return { x: colX() + stop.x, y: colY() + 93.5 + stop.y - listRef.getScroll(), w: stop.w, h: stop.h }
   }
+  // The field the on-screen keyboard types into, where it sat when the keyboard opened. While it's
+  // open the column moves up as far as the keys would cover the field, keeping 24px clear.
+  const [kbField, setKbField] = createSignal(null)
+  const kbLift = () => {
+    const r = kbField()
+    if (!r || !kb || !kb.top) return 0
+    return Math.max(0, Math.min(r.y - 24, r.y + r.h + 24 - kb.top()))
+  }
   const onKeyboardChange = (text) => {
     const o = kbOpts
     const value = o && o.maxLength ? String(text).slice(0, o.maxLength) : String(text)
@@ -646,6 +676,7 @@ export default function Settings(props) {
     const o = kbOpts || {}
     const from = kbFrom()
     kbOpts = null
+    setKbField(null)
     if (submitted && o.done) o.done(o.value || '')
     if (from === 'search') {
       if (key === 'down') focusList(null)
@@ -676,6 +707,7 @@ export default function Settings(props) {
     }
     setZone('keyboard')
     kb.open({ value: kbOpts.value, purpose: o.purpose || 'text', password: !!o.secret, maxLength: o.maxLength, recents: [] })
+    setKbField(o.rect || fieldRect())
     kb.setFocus()
   }
 
@@ -786,6 +818,9 @@ export default function Settings(props) {
     // Back from the drawer's screen lands on the first category, past the search field over them.
     setStack(drawer ? [{ view: 'categories' }, { view: props.initial, returnFocusTo: 'cat-' + id }] : [rootViewFor(id)])
     setRowSid('cat-' + id)
+    // The lowest tier draws the list alone first.
+    if (perfTier() === 'low') showNext()
+    else setSeen(untrack(looking))
   }
 
   onMount(() => {
@@ -908,11 +943,11 @@ export default function Settings(props) {
   const titleFont = () => uiFont('bold')
   const pillFont = () => uiFont('bold')
   const searchFont = () => uiFont()
-  const searchSize = () => 23.37 * t().textScale
+  const searchSize = () => 23.37 * fontScale(searchFont())
   const overlayView = () => (isOverlay(current()) ? current() : null)
   // The list column: the screen, the copy of the one being left, and the pickers over them.
   const column = (x, y, corners) => (
-    <view x={x} y={y} width={COLUMN_W} height={colH()} clipping>
+    <view x={x} y={y - kbLift()} width={COLUMN_W} height={colH()} clipping>
       <view width={COLUMN_W} height={colH()} borderRadius={corners} color={p().column} />
       <view width={COLUMN_W} height={colH()} borderRadius={corners} color={p().page} />
       <SettingsList
@@ -1155,27 +1190,32 @@ export default function Settings(props) {
 
       {column(COL_X, COL_Y, 33.39)}
       <view>
-        <LivePreview
-          ref={(n) => (previewRef = n)}
-          x={PREVIEW_X}
-          y={COL_Y}
-          scenes={scenes()}
-          scene={scene()}
-          row={described()}
-          live={live()}
-          tryingHere={tryingHere()}
-          tried={tried()}
-          accent={p().accent}
-          stageProps={p()}
-          colH={COL_H}
-          multiServer={ctx().hasMultipleServers}
-          bg={theme().page}
-          hasLiveTv={ctx().hasLiveTv}
-          onPickScene={setScene}
-          onLeaveChips={onLeaveChips}
-          onChipsUp={onChipsUp}
-          onPointerChips={toChips}
-        />
+        {/* Kids Mode has no preview, so the full app's rows don't show through. */}
+        <Show when={seen() && !top().kids}>
+          <LivePreview
+            ref={(n) => (previewRef = n)}
+            x={PREVIEW_X}
+            y={COL_Y}
+            scenes={scenes()}
+            scene={scene()}
+            drawnScene={seen().scene}
+            settings={seen().s}
+            row={described()}
+            live={live()}
+            tryingHere={tryingHere()}
+            tried={tried()}
+            accent={p().accent}
+            stageProps={p()}
+            colH={COL_H}
+            multiServer={ctx().hasMultipleServers}
+            bg={theme().page}
+            hasLiveTv={ctx().hasLiveTv}
+            onPickScene={setScene}
+            onLeaveChips={onLeaveChips}
+            onChipsUp={onChipsUp}
+            onPointerChips={toChips}
+          />
+        </Show>
       </view>
 
       {overlays()}

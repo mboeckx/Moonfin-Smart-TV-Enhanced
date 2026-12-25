@@ -68,7 +68,7 @@
     "Backdrops": "خلفيات",
     "Background Backdrops": "الخلفيات الخلفية",
     "Background Color": "لون الخلفية",
-    "Banner": "راية",
+    "Media bar style": "راية",
     "Behavior": "سلوك",
     "Biography": "سيرة",
     "Bitrate": "معدل البت",
@@ -553,7 +553,7 @@
     "Show Genres Button": "إظهار زر الأنواع",
     "Show Genres rows in Home Sections.": "إظهار صفوف الأنواع في الأقسام الرئيسية.",
     "Show Less": "عرض أقل",
-    "Show Libraries in Toolbar": "إظهار المكتبات في شريط الأدوات",
+    "Show Libraries Button": "إظهار المكتبات في شريط الأدوات",
     "Show MDBList and TMDB ratings": "عرض تقييمات MDBlist وTMDB",
     "Show Media Details": "إظهار تفاصيل الوسائط",
     "Show More": "عرض المزيد",
@@ -1068,5 +1068,10 @@
     "This theme couldn't be loaded.": "تعذّر تحميل هذه السمة.",
     "Syncing playback to {groupName}": "جارٍ مزامنة التشغيل مع {groupName}",
     "SyncPlay Group": "SyncPlay المجموعة",
-    "Options": "الخيارات"
+    "Options": "الخيارات",
+    "Replay": "إعادة التشغيل",
+    "Born {date}": "ولد {date}",
+    "Died {date}": "مات {date}",
+    "Age {age}": "العمر {age}",
+    "Track {number}": "تتبع {number}"
 }

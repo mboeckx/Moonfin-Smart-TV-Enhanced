@@ -9,10 +9,12 @@ import { formatClockTime } from '../../../utils/clock.js'
 import { formatShortDayName } from '../../../utils/dateFormat.js'
 import { uiLocale } from '../../../utils/uiLocale.js'
 import { BADGE, PROBLEM, daysBetween, inLibrary, isEpisode, isMovie, playableId, statusAt } from '../../../utils/calendarEntries.js'
+import { episodeCode } from '../../../utils/episodeLabel.js'
 import { hex2 } from '../../themeColor.js'
+import { spacedLength } from '../../letterSpacing.js'
 
 // The calendar sets its own letter spacing, which replaces the theme's (Neon Pulse's 0.6px).
-setMeasure((str, size, weight) => themedWidth(str, size, weight) - themeSpacing() * str.length, textReady)
+setMeasure((str, size, weight) => themedWidth(str, size, weight) - themeSpacing() * spacedLength(str), textReady)
 
 // The calendar views' colors, labels and actions, and the models the views draw from.
 
@@ -119,8 +121,7 @@ export const calendarWhen = (e, today, clockDisplay, dateFormat) => {
 /** The episode code and name, or the movie's release type and year. */
 export const calendarSubtitle = (e, hideSpoilers) => {
   if (isMovie(e)) return [releaseLabel(e.release), e.year != null ? String(e.year) : null].filter(Boolean).join(' · ')
-  const code = e.seasonNumber != null && e.episodeNumber != null ? `S${e.seasonNumber} E${e.episodeNumber}` : null
-  return [code, !hideSpoilers ? e.episodeTitle : null].filter(Boolean).join(' · ')
+  return [episodeCode(e.seasonNumber, e.episodeNumber), !hideSpoilers ? e.episodeTitle : null].filter(Boolean).join(' · ')
 }
 
 /** The episode still when spoilers allow it, otherwise the series or movie backdrop. */

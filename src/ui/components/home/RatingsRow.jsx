@@ -15,9 +15,10 @@ import { getServerType } from '../../../services/jellyfinApi.js'
 import * as settings from '../../../state/settings.js'
 import { theme, rgba } from '../../theme.js'
 import { cssShift, themeSpacing } from '../../text.js'
-import { serverOf } from './barKit.js'
+import { inScale, serverOf } from './barKit.js'
 import { face, facesReady, textWidth, themeFace } from './faces.js'
 import { flowWrap } from './makdLayout.js'
+import { spacedLength } from '../../letterSpacing.js'
 
 // A row of ratings: the viewer's own score, the community stars, the server's critic score until
 // the plugin answers, then the plugin's ratings in the order the surface's settings keep them.
@@ -162,17 +163,19 @@ export default function RatingsRow(props) {
       const value = formatPersonalRatingBadge(mine, s.personalRatingStyle, ratingIntervalsOn(getServerType(), s.personalRatingIntervals))
       out.push({ k: 'personal', star: t.accent, value, name: $L('My Rating') })
     }
-    if (isRatingSourceEnabled(s, 'stars') && it.CommunityRating) {
+    const community = inScale(it.CommunityRating, 10)
+    if (isRatingSourceEnabled(s, 'stars') && community) {
       out.push({
         k: 'community',
         star: '#ffc107',
-        value: it.CommunityRating.toFixed(1),
+        value: community.toFixed(1),
         name: $L('Community'),
       })
     }
     // The server's critic score stands in until the plugin's ratings arrive.
-    if (shown().length === 0 && it.CriticRating != null) {
-      out.push({ k: 'critic', icon: rtFallback(it.CriticRating), value: `${it.CriticRating}%`, name: $L('Rotten Tomatoes') })
+    const critic = inScale(it.CriticRating, 100)
+    if (shown().length === 0 && critic != null) {
+      out.push({ k: 'critic', icon: rtFallback(critic), value: `${Math.round(critic)}%`, name: $L('Rotten Tomatoes') })
     }
     const enabled = s.mdblistRatingSources
     let list = shown()
@@ -205,7 +208,7 @@ export default function RatingsRow(props) {
       const lead = e.star ? Math.round(m.star * STAR_ADVANCE * zoom) / zoom : e.icon ? m.icon * ICONS[e.icon] : 0
       const gap = e.star ? m.starGap : e.icon ? m.iconGap : 0
       // Neon Pulse's body spacing reaches every face here (the theme's own measure with it already).
-      const spaced = (f, str) => (themeFace(f) ? 0 : themeSpacing() * String(str || '').length)
+      const spaced = (f, str) => (themeFace(f) ? 0 : themeSpacing() * spacedLength(str))
       const valueW = textWidth(e.value, m.value, valueFace, zoom) + spaced(valueFace, e.value)
       const topW = lead + gap + valueW
       const topH = Math.max(e.star ? m.star : e.icon ? m.icon : 0, m.lh)

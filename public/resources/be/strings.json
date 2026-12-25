@@ -68,7 +68,7 @@
     "Backdrops": "Фонавыя відарысы",
     "Background Backdrops": "Фонавыя застаўкі",
     "Background Color": "Колер фону",
-    "Banner": "Расцяжка",
+    "Media bar style": "Расцяжка",
     "Behavior": "Паводзіны",
     "Biography": "Біяграфія",
     "Bitrate": "Бітрэйт",
@@ -551,7 +551,7 @@
     "Show Genres Button": "Паказаць кнопку жанраў",
     "Show Genres rows in Home Sections.": "Паказваць радкі жанраў у галоўных раздзелах.",
     "Show Less": "Паказаць менш",
-    "Show Libraries in Toolbar": "Паказаць бібліятэкі на панэлі інструментаў",
+    "Show Libraries Button": "Паказаць бібліятэкі на панэлі інструментаў",
     "Show MDBList and TMDB ratings": "Паказаць рэйтынгі MDBList і TMDB",
     "Show Media Details": "Паказваць звесткі пра медыя",
     "Show More": "Паказаць больш",
@@ -1034,5 +1034,10 @@
     "This theme couldn't be loaded.": "Не ўдалося загрузіць гэтую тэму.",
     "Syncing playback to {groupName}": "Сінхранізацыя прайгравання з {groupName}",
     "SyncPlay Group": "SyncPlay Група",
-    "Options": "Параметры"
+    "Options": "Параметры",
+    "Replay": "Прайграць зноў",
+    "Born {date}": "Нарадзіўся {date}",
+    "Died {date}": "Памёр {date}",
+    "Age {age}": "Узрост {age}",
+    "Track {number}": "Трэк {number}"
 }

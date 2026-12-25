@@ -16,8 +16,11 @@ const STUBS = {
       if (kind === 'stop' && state.failStop) throw new Error('offline')
     }
     export const api = {
-      getPlaybackInfo: async () => ({ PlaySessionId: 'p' + ++state.plays, MediaSources: [
-        { Id: 'm', LiveStreamId: state.stream, SupportsDirectPlay: true, Container: 'ts', MediaStreams: [] }] }),
+      getPlaybackInfo: async (_id, body) => {
+        state.profile = body.DeviceProfile
+        return { PlaySessionId: 'p' + ++state.plays, MediaSources: [
+          { Id: 'm', LiveStreamId: state.stream, SupportsDirectPlay: true, Container: 'ts', MediaStreams: state.streams || [] }] }
+      },
       reportPlaybackStart: report('start'),
       reportPlaybackProgress: report('progress'),
       reportPlaybackStopped: report('stop'),
@@ -36,6 +39,7 @@ const STUBS = {
   'services/video.js': `export const getPlayMethod = () => 'DirectPlay'
     export const getMimeType = () => 'video/mp2t'
     export const isAudioStreamPlayable = () => true
+    export const isVideoAudioPlayable = () => true
     export const canRenderEmbeddedPgsInBand = () => false
     export const rendersSubtitleInHost = () => false`,
   'services/storage.js': `export const getFromStorage = async () => null`,
@@ -140,5 +144,81 @@ await open('a', { item })
 await playback.reportStart(0)
 await playback.reportStop(1)
 assert.deepEqual(taken(), [['start', 'a'], ['stop', 'a']])
+
+// A fallback from AV1 the TV refused leaves out the AV1 only profile, so the server encodes the video
+// instead of copying the AV1 into it again. Any other codec keeps it.
+state.type = 'jellyfin'
+const profile = { TranscodingProfiles: [{ Container: 'ts', VideoCodec: 'hevc,h264' }, { Container: 'mp4', VideoCodec: 'av1' }] }
+const movie = (o) => playback.getPlaybackInfo('movie', { deviceProfile: profile, ...o })
+const offered = () => state.profile.TranscodingProfiles.map((p) => p.VideoCodec)
+state.streams = [{ Type: 'Video', Codec: 'av1' }]
+await movie()
+assert.deepEqual(offered(), ['hevc,h264', 'av1'])
+await movie({ directRefused: true })
+assert.deepEqual(offered(), ['hevc,h264'])
+state.streams = [{ Type: 'Video', Codec: 'hevc' }]
+await movie()
+await movie({ directRefused: true })
+assert.deepEqual(offered(), ['hevc,h264', 'av1'])
+
+// Text subtitles come from the server's .js conversion. An Emby-compatible server that sends the file as
+// it is, or can't convert at all, still gets its cues read from the SRT.
+state.type = 'emby'
+state.streams = []
+await movie()
+const SRT = '1\n00:00:40,416 --> 00:00:41,584\n<i>Hello</i>\n'
+const cue = [{ StartPositionTicks: 404160000, EndPositionTicks: 415840000, Text: 'Hello' }]
+const realFetch = globalThis.fetch
+const served = (routes) => {
+  const asked = []
+  globalThis.fetch = async (url) => {
+    const name = new URL(url).pathname.split('/').pop()
+    asked.push(name)
+    const body = routes[name]
+    const status = typeof body === 'number' ? body : body == null ? 404 : 200
+    return { ok: status === 200, status, text: async () => body, json: async () => JSON.parse(body) }
+  }
+  return asked
+}
+const subs = () => playback.fetchSubtitleData({ index: 3, isTextBased: true })
+let asked = served({ 'Stream.js': JSON.stringify({ TrackEvents: cue }) })
+assert.deepEqual((await subs()).TrackEvents, cue)
+assert.deepEqual(asked, ['Stream.js'])
+asked = served({ 'Stream.js': SRT })
+assert.deepEqual((await subs()).TrackEvents, cue)
+assert.deepEqual(asked, ['Stream.js'])
+asked = served({ 'Stream.srt': SRT })
+assert.deepEqual((await subs()).TrackEvents, cue)
+assert.deepEqual(asked, ['Stream.js', 'Stream.srt'])
+asked = served({ 'Stream.js': JSON.stringify({ Error: 'no' }), 'Stream.srt': SRT })
+assert.deepEqual((await subs()).TrackEvents, cue)
+assert.deepEqual(asked, ['Stream.js', 'Stream.srt'])
+// An empty cue list from .js tries the file, and is kept when the file has no cues either.
+asked = served({ 'Stream.js': JSON.stringify({ TrackEvents: [] }), 'Stream.srt': SRT })
+assert.deepEqual((await subs()).TrackEvents, cue)
+assert.deepEqual(asked, ['Stream.js', 'Stream.srt'])
+asked = served({ 'Stream.js': JSON.stringify({ TrackEvents: [] }), 'Stream.srt': '' })
+assert.deepEqual((await subs()).TrackEvents, [])
+assert.deepEqual(asked, ['Stream.js', 'Stream.srt'])
+// Nothing to show is a failure, so the player can say so or draw the track from the file.
+const error = console.error
+console.error = () => {}
+try {
+  served({})
+  assert.equal(await subs(), null)
+  served({ 'Stream.srt': '<html>error</html>' })
+  assert.equal(await subs(), null)
+  // A server that failed to extract the track isn't asked to do it again.
+  asked = served({ 'Stream.js': 500, 'Stream.srt': SRT })
+  assert.equal(await subs(), null)
+  assert.deepEqual(asked, ['Stream.js'])
+  // A proxy's 502 or a 501 for the .js conversion still leaves the file itself.
+  asked = served({ 'Stream.js': 502, 'Stream.srt': SRT })
+  assert.deepEqual((await subs()).TrackEvents, cue)
+  assert.deepEqual(asked, ['Stream.js', 'Stream.srt'])
+} finally {
+  console.error = error
+  globalThis.fetch = realFetch
+}
 
 console.log('playback.check: ok')

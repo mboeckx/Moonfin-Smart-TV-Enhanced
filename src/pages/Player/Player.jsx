@@ -1,4 +1,4 @@
-import $L from '../../services/i18n.js'
+import $L, { currentLocale } from '../../services/i18n.js'
 import { For, Show, createEffect, createMemo, on, onCleanup, onMount } from 'solid-js'
 import { getRenderer } from '@solidtv/solid'
 import { legacy } from '../../ui/tier.js'
@@ -25,6 +25,7 @@ import ChannelCarousel from '../../ui/components/player/ChannelCarousel.jsx'
 import LiveFailedCard from '../../ui/components/player/LiveFailedCard.jsx'
 import LiveRecordingDialog from '../../ui/components/player/LiveRecordingDialog.jsx'
 import PlayerOsd from '../../ui/components/player/PlayerOsd.jsx'
+import KidsPlayerOsd from '../../ui/components/player/KidsPlayerOsd.jsx'
 import SubtitleSearch from '../../ui/components/modals/SubtitleSearch.jsx'
 import {
   mapSubtitleStreamsFromMediaSource,
@@ -58,6 +59,8 @@ import { stop as stopAudio } from '../../state/audioPlayer.js'
 import * as settings from '../../state/settings.js'
 import { getStore, toast } from '../../state/store.js'
 import { browseRefresh } from '../../state/browseCache.js'
+import { closePlayback, playbackClosing, resumePatch, WATCHED } from '../../state/playbackClose.js'
+import * as userDataSync from '../../services/userDataSync.js'
 import { router } from '../../app/router.js'
 import { getPlatform, isRoku, isVega } from '../../platform.js'
 import { applyResumeRewind, skipBackSeconds, skipForwardSeconds, zoomInternalFromSetting, zoomSettingFromInternal } from '../../utils/playbackTuning.js'
@@ -65,14 +68,16 @@ import { chapterStep, chapterMarkerPositions } from '../../utils/chapterMarkers.
 import { formatPlaybackDuration, formatPlaybackTimeSlot } from '../../utils/playbackTimeLabels.js'
 import { formatClockTime } from '../../utils/clock.js'
 import { episodeLine, programAiringAt } from '../../utils/liveTvGuide.js'
-import { selectPreferredAudioStream } from '../../utils/audioTrackSelection.js'
+import { kidsAudioChoices, selectPreferredAudioStream } from '../../utils/audioTrackSelection.js'
+import { isKidsMode } from '../../utils/kidsMode.js'
+import { languageOwnName } from '../Settings/settingsOptions.js'
 import { shouldAskStillWatching } from '../../utils/stillWatching.js'
 import { buildPlaybackInfo } from '../../utils/playbackInfo.js'
 import { isHdrOutput } from '../../utils/videoRange.js'
 import { canBrowseEpisodes } from '../../utils/episodeBrowser.js'
 import { audioTrackDetail, numberedTrackName, sortSubtitleStreams, subtitleTrackDetail } from '../../utils/trackLabels.js'
 import { getItemSecondarySubtitlePref, saveSecondarySubtitlePref, saveSubtitlePref, saveAudioPref } from '../../services/subtitlePrefs.js'
-import { resolveInitialSubtitle, rewindSeek, rewindSubtitle } from './initialSubtitle.js'
+import { kidsSubtitle, resolveInitialSubtitle, rewindSeek, rewindSubtitle } from './initialSubtitle.js'
 import { asServerAudioStream, directPlayAudio, resolveSeriesAudio } from './initialAudio.js'
 import { osdButtons } from './osdButtons.js'
 import { trackShortcutAction } from './trackShortcut.js'
@@ -80,7 +85,7 @@ import { remoteShortcut } from '../../utils/keys.js'
 import { getVideoDisplayAspectRatio } from './aspectRatioUtils.js'
 import { resolveSubtitleStyleSettings, getSubtitleFontPx, getAssFontScale } from '../../utils/subtitleConstants.js'
 import { drawSubtitles, pictureData } from './subtitleCanvas.js'
-import { languageTag } from '../../utils/audioLanguage.js'
+import { languageMatches, languageTag } from '../../utils/audioLanguage.js'
 import { createPopups } from './popups.js'
 import { findNextAirDate } from './nextAirDate.js'
 import { createLiveRecovery } from './liveRecovery.js'
@@ -123,6 +128,7 @@ import SubtitleFetchIndicator from '../../ui/components/player/SubtitleFetchIndi
 import { holdSeekSeconds, holdStep } from '../../ui/components/music/heldSeek.js'
 import { createSubtitleSync } from './subtitleSync.js'
 import { siloCanSyncKey } from '../../services/siloSubtitleSync.js'
+import { episodeCode, seasonEpisodeCode } from '../../utils/episodeLabel.js'
 
 // A title from another server plays, and is marked, through that server.
 const apiOf = (item) => getApiForItem(item) || api
@@ -188,6 +194,8 @@ const pick = (v) => (v == null || v === '' ? undefined : Number(v))
 // subtitleStreamIndex, mediaSourceId, queue, slideshow and server. `s` holds what draws and `my` the rest.
 export default function Player(props) {
   const store = getStore()
+  // Kids Mode swaps the controls for its own big ones and leaves out the paused description.
+  const kids = isKidsMode(settings.all())
   const s = reactive({
     position: 0,
     dur: 0,
@@ -220,6 +228,8 @@ export default function Player(props) {
     seekGrace: false,
     seekTarget: -1,
     hasNext: false,
+    nextId: '',
+    audioAt: null,
     isLive: false,
     osdHead: null,
     stats: false,
@@ -360,6 +370,33 @@ export default function Player(props) {
     const dim = s.hdr ? Number(settings.get('hdrControlsDimming')) || 0 : 0
     return dim > 0 ? 1 - dim / 100 : 1
   }
+  // What Kids Mode's controls show besides the bar and the buttons, and the tracks behind them.
+  const kidsView = createMemo(() => {
+    const head = s.osdHead
+    if (!kids || !head) return null
+    const item = my.item || {}
+    const info = my.info || {}
+    const audio = s.audioCount ? info.audioStreams || [] : []
+    const spoken = (audio.find((x) => x.index === s.audioAt) || {}).language || ''
+    const choices = kidsAudioChoices(audio)
+    const target = kidsSubtitle(s.subCount ? info.subtitleStreams || [] : [], spoken, currentLocale(), settings.all(), my.secIndex)
+    const n = s.nextId && my.next
+    return {
+      head: { logo: head.logo, name: item.SeriesName || item.Name || '', episode: item.SeriesName ? item.Name || '' : '' },
+      spoken,
+      choices,
+      target,
+      language: choices.length && spoken ? languageOwnName(spoken) : null,
+      words: s.subOn || target ? { on: s.subOn } : null,
+      next: n
+        ? {
+            title: n.Name || '',
+            number: n.IndexNumber,
+            image: getImageUrl(item._serverUrl || getServerUrl(), n.Id, 'Primary', { maxWidth: 400, quality: 80 }),
+          }
+        : null,
+    }
+  })
   const osdBtns = createMemo(() =>
     osdButtons(
       {
@@ -500,6 +537,8 @@ export default function Player(props) {
     const tizen = getPlatform() === 'tizen'
     const PM = playback.PlayMethod
     try {
+      // The player before this one may still be stopping, and its stream (a tuner, say) has to be free first.
+      await playbackClosing()
       const read = await apiOf(props.server).getItem(itemId)
       const item = props.server ? { ...read, ...props.server } : read
       if (mine !== my.startGen || gone) return
@@ -526,7 +565,8 @@ export default function Player(props) {
       // A growing recording's playlist opens at its newest part, so it's taken back to where it should start once
       // it plays. A seek sooner doesn't hold on webOS.
       my.growStart = my.growing ? startTicks / TICKS : null
-      const directAllowed = !my.forceTranscode && !st.preferTranscode
+      // A channel's retry skips the direct routes the TV has already refused.
+      const directAllowed = !my.forceTranscode && !(s.isLive && my.triedTranscode) && !st.preferTranscode
       let opts = {
         item,
         startPositionTicks: startTicks,
@@ -656,6 +696,7 @@ export default function Player(props) {
       my.audioIndex = keepStartTrack && startsOn
         ? startsOn.index
         : picks.audioStreamIndex != null ? picks.audioStreamIndex : autoAudio ? autoAudio.index : info.selectedAudioStreamIndex
+      s.audioAt = my.audioIndex
       // Silo is told the file plays its start track, not the one asked for, so later plans and the stop report name it.
       if (keepStartTrack && startsOn && siloOriginal(info)) playback.updateCurrentSession({ audioStreamIndex: startsOn.index })
       // Direct play always sets the picked track, since the TV can start on another one whatever the file flags.
@@ -690,7 +731,7 @@ export default function Player(props) {
       }
       const title = item.SeriesName || item.Name || ''
       s.pauseInfo =
-        settings.get('showDescriptionOnPause') && item.Overview
+        !kids && settings.get('showDescriptionOnPause') && item.Overview
           ? {
               label: $L('Paused').toUpperCase(),
               labelFont: uiFont('bold'),
@@ -831,7 +872,7 @@ export default function Player(props) {
   function headFor(item) {
     if (s.isLive) return { live: true, name: item.Name || 'Live TV', badge: item.ChannelNumber || '', program: '' }
     const logo = getLogoUrl(item._serverUrl || getServerUrl(), item, { maxWidth: 800, quality: 90 })
-    if (item.SeriesName) return { logo, name: item.SeriesName, line: `S${item.ParentIndexNumber}:E${item.IndexNumber} - ${item.Name}` }
+    if (item.SeriesName) return { logo, name: item.SeriesName, line: [seasonEpisodeCode(item), item.Name].filter(Boolean).join(' - ') }
     return { logo, name: item.Name, line: '' }
   }
   // The program airing on the channel, for the top bar and the timeline, checked every minute.
@@ -937,6 +978,7 @@ export default function Player(props) {
       if (tracks && tracks.audio) tracks = { ...tracks, audio: { ...tracks.audio, streamIndex: audio, audioStreams: info.audioStreams || [] } }
     }
     my.info = { ...my.info, ...info }
+    s.audioAt = my.audioIndex
     my.isHdr = isHdrOutput(info.mediaSource, info.playMethod === playback.PlayMethod.Transcode)
     s.hdr = my.isHdr
     s.buffering = true
@@ -1030,10 +1072,12 @@ export default function Player(props) {
     }
     my.next = null
     s.hasNext = false
+    s.nextId = ''
     findAdjacent(item, 1).then((next) => {
       if (s.itemId !== id) return
       my.next = next
       s.hasNext = !!next
+      s.nextId = next ? next.Id : ''
     })
   }
   function loadTrickplay(item, sourceId) {
@@ -1193,7 +1237,7 @@ export default function Player(props) {
       if (!n) return
       s.nextCard = {
         title: n.Name || '',
-        pill: n.ParentIndexNumber != null && n.IndexNumber != null ? `S${n.ParentIndexNumber}:E${n.IndexNumber}` : '',
+        pill: seasonEpisodeCode(n),
         image: getImageUrl((my.item && my.item._serverUrl) || getServerUrl(), n.Id, 'Primary', { maxWidth: 400, quality: 80 }),
         minimal: settings.get('nextUpBehavior') === 'minimal',
         airs: '',
@@ -1232,7 +1276,7 @@ export default function Player(props) {
     if (my.next || !a || a.itemId !== s.itemId) return false
     s.nextCard = {
       title: a.title,
-      pill: `S${a.seasonNumber}:E${a.episodeNumber}`,
+      pill: episodeCode(a.seasonNumber, a.episodeNumber),
       image: '',
       minimal: settings.get('nextUpBehavior') === 'minimal',
       airs: airsText(a.date, new Date(), settings.get('dateFormat')),
@@ -1373,6 +1417,7 @@ export default function Player(props) {
   // The player reports its new spot a moment after a seek lands, and a Silo reopen takes longer, so a quick
   // follow-up seek starts from where the last one was headed.
   function aimSeek(at) {
+    my.reloadTo = null
     my.lastSeek = { to: at, until: Date.now() + (engine.seeksThroughServer() ? 6000 : 2000) }
   }
   function seekBase() {
@@ -1553,6 +1598,7 @@ export default function Player(props) {
   function arrow(dir) {
     const z = my.zone
     if (z === 'skip') {
+      if (dir < 0 && kids) showOsd()
       if (dir < 0 && s.osd) focusSeekbar()
       else if (dir > 0) showOsd()
       return
@@ -1566,7 +1612,8 @@ export default function Player(props) {
       return
     }
     showOsd()
-    if (s.isLive && !s.liveWindow) return
+    // The kid controls have no seek bar, so they only come up.
+    if (kids || (s.isLive && !s.liveWindow)) return
     focusSeekbar()
     onScrub(dir)
   }
@@ -1781,10 +1828,25 @@ export default function Player(props) {
     if (my.subIndex !== index || gen !== my.cueGen || my.burnIn === index) return
     my.cues = data && data.TrackEvents ? data.TrackEvents.slice().sort((a, b) => a.StartPositionTicks - b.StartPositionTicks) : null
     if (!my.cues) {
+      if (drawFromFile(stream)) return
       serverLogger.error(serverLogger.LOG_CATEGORIES.PLAYBACK, 'Subtitle: fetching text track failed', { stream: describeSubtitleStream(stream) })
       if (!quiet) toast($L('Subtitles could not be loaded'))
       return false
     }
+  }
+  // A server that can't take text tracks out of the file, like Remux with a remote source, leaves AVPlay to draw them
+  // from the file it's playing. That goes for every text track in the file from then on.
+  function drawFromFile(stream) {
+    const inFile = (x) => x.isTextBased && !x.isBurnIn && !x.isExternal && x.deliveryMethod !== 'External'
+    if (!engine.usesAvplay() || my.info.playMethod === playback.PlayMethod.Transcode || !inFile(stream)) return false
+    const streams = my.info.subtitleStreams
+    streams.forEach((x) => {
+      if (inFile(x)) x.isEmbeddedNative = true
+    })
+    if (!engine.selectNativeSubtitle(stream, streams)) return false
+    my.nativeSub = true
+    serverLogger.playback("Subtitle: the server couldn't send the track, so AVPlay draws it from the file", { stream: describeSubtitleStream(stream) })
+    return true
   }
   // An SRT track left inside the file is read out of it near the playhead, and only a track that can't be read
   // that way is asked of the server.
@@ -1898,8 +1960,7 @@ export default function Player(props) {
         if (my.subIndex === index) loadCues(stream, true)
       }
       if (await trackFetch(bitmapSubs.startAss(stream, getAssFontScale(subStyle()), onError))) {
-        bitmapSubs.setPaused(engine.isPaused(), my.pos)
-        bitmapSubs.tick(my.pos - my.subDelay)
+        bitmapSubs.setPaused(engine.isPaused(), my.pos - my.subDelay)
         // The worker reads the whole track and its fonts, which takes a while on a slow TV.
         trackFetch(bitmapSubs.ready(ASS_FETCH_INDICATOR_LIMIT, () => my.subIndex === index))
       } else if (my.subIndex === index) {
@@ -2393,7 +2454,7 @@ export default function Player(props) {
   async function onCastMember(person) {
     if (!person || !person.Id) return
     my.recovery.abandon('the viewer left the player')
-    await stopSession()
+    await closeStream()
     router.currentRoute.options.inHistory = false
     router.to(`/person/${person.Id}`)
   }
@@ -2419,6 +2480,7 @@ export default function Player(props) {
     const streams = (my.info && my.info.audioStreams) || []
     const target = streams.find((x) => x.index === index)
     my.audioIndex = index
+    s.audioAt = index
     // Saved here, since the switch leaves by several routes and the choice was made either way.
     saveAudioPref(my.item, index, streams)
     my.triedTranscode = false
@@ -2445,15 +2507,21 @@ export default function Player(props) {
     serverLogger.playback('Audio: switching tracks through the server', { jellyfinIndex: index, codec: target && target.codec, playMethod: my.info && my.info.playMethod, notNative })
     await reloadWithAudio(index, notNative)
   }
+  // A stream opened again for other audio plays from its start for a moment before it catches up, so a switch
+  // taken meanwhile starts from where the last one was headed, not from zero. A seek by hand ends that.
+  function reloadPos() {
+    const r = my.reloadTo
+    return r && r.gen === my.startGen && Date.now() - r.since < 15000 && my.pos < r.at - 10 ? r.at : my.pos
+  }
   async function reloadWithAudio(index, notNative) {
     const mine = my.startGen
     const stale = () => gone || mine !== my.startGen || index !== my.audioIndex
-    let at = my.pos
+    let at = reloadPos()
     try {
       // One ask at a time, so the last pick is planned last, and one a newer pick replaced is dropped.
       const ask = Promise.resolve(my.audioAsk).then(() => {
         if (stale()) return null
-        at = my.pos
+        at = reloadPos()
         s.buffering = true
         return playback.changeAudioStream(index, Math.floor(at * TICKS), notNative)
       })
@@ -2468,6 +2536,7 @@ export default function Player(props) {
       const url = direct ? `${info.url}${info.url.indexOf('?') >= 0 ? '&' : '?'}_audioSwitch=${Date.now()}` : info.url
       if (info.audioStreams) s.audioCount = info.audioStreams.length
       if (info.subtitleStreams) s.subCount = info.subtitleStreams.length
+      my.reloadTo = { at, gen: mine, since: Date.now() }
       await restart({ ...info, url }, at, {
         ...keptTracks(info),
         audio: direct ? { streamIndex: index, audioStreams: info.audioStreams || (my.info && my.info.audioStreams) || [], afterReload: true } : null,
@@ -2479,6 +2548,26 @@ export default function Player(props) {
     }
   }
 
+  async function onKidsAction(action) {
+    const k = kidsView()
+    if (action === 'home') return exit()
+    if (action !== 'words' && action !== 'language') return onOsdAction(action)
+    bumpOsd()
+    if (!k) return
+    if (action === 'words') {
+      if (s.subOn) selectSubtitle(-1)
+      else if (k.target) selectSubtitle(k.target.index)
+      return
+    }
+    const at = k.choices.findIndex((c) => languageMatches(c.language, k.spoken))
+    const next = k.choices[(at + 1) % k.choices.length]
+    if (!next) return
+    await selectAudio(next.index)
+    // Words that are on follow the new voices.
+    if (gone || my.audioIndex !== next.index || !s.subOn) return
+    const words = kidsSubtitle((my.info && my.info.subtitleStreams) || [], next.language, currentLocale(), settings.all(), my.secIndex)
+    if (words && words.index !== my.subIndex) selectSubtitle(words.index)
+  }
   function onOsdAction(action) {
     bumpOsd()
     if (action === 'playPause') togglePlay()
@@ -2678,7 +2767,7 @@ export default function Player(props) {
   // it when the player was opened from there.
   async function openGuide() {
     my.recovery.abandon('the viewer left the player')
-    await stopSession()
+    await closeStream()
     const history = router.history
     const prev = history[history.length - 1]
     if (prev && prev.path === '/livetv') router.back()
@@ -2700,7 +2789,7 @@ export default function Player(props) {
     if (liveReleased()) await (my.liveStop = stopReport)
     else if (!wasDirect) await Promise.race([stopReport, new Promise((resolve) => setTimeout(resolve, 3000))])
     if (left()) return
-    const directAllowed = !my.forceTranscode && !settings.get('preferTranscode')
+    const directAllowed = !my.forceTranscode && !my.triedTranscode && !settings.get('preferTranscode')
     const info = await playback.getPlaybackInfo(s.itemId, {
       startPositionTicks: 0,
       maxBitrate: my.quality || settings.get('maxBitrate') || 0,
@@ -2733,24 +2822,38 @@ export default function Player(props) {
     await openInfo(my.info, 0, {})
   }
 
-  async function stopSession(finished) {
-    if (my.stopped) return
+  // Lets go of the stream and sends the stop. my.stopSent settles once the server has answered it, which
+  // can take seconds while a transcode ends, so leaving the player doesn't wait for that.
+  function closeStream(finished, ended) {
+    if (my.stopped) return my.streamOff
     my.stopped = true
     my.reconnect.end()
     playback.stopProgressReporting()
     // The last position heard, since the element reads 0 before a resume lands and after it's let go.
     const ticks = Math.floor(my.pos * TICKS)
     const runTicks = my.info && my.info.runTimeTicks
+    const item = my.item
+    const patch = my.startReported && item && !s.isLive && !s.preroll && (finished ? WATCHED : resumePatch(ticks, runTicks, ended))
+    my.leftAt = patch ? { id: item.Id, patch } : null
     bitmapSubs.stop()
-    await engine.stop()
-    try {
-      // Moving on from Next Up leaves the item done, even when its credits start under the server's threshold.
-      if (finished && my.item) await playback.reportFinished(my.item, runTicks, ticks)
-      else await playback.reportStop(ticks)
-    } catch (e) {
-      // The server may already have ended the session.
+    my.streamOff = engine.stop()
+    const report = async () => {
+      await my.streamOff
+      try {
+        // Moving on from Next Up leaves the item done, even when its credits start under the server's threshold.
+        if (finished && item) await playback.reportFinished(item, runTicks, ticks)
+        else await playback.reportStop(ticks)
+      } catch (e) {
+        // The server may already have ended the session.
+      }
+      await my.liveStop
     }
-    await my.liveStop
+    my.stopSent = report()
+    return my.streamOff
+  }
+  async function stopSession(finished) {
+    closeStream(finished)
+    await my.stopSent
   }
   async function playAdjacent(item, step, finished) {
     if (!item) return
@@ -2774,6 +2877,7 @@ export default function Player(props) {
       if (s.itemId !== item.Id) return
       my.next = next
       s.hasNext = !!next
+      s.nextId = next ? next.Id : ''
     }
   }
   // Play Next pressed by hand answers the Still Watching question, so the count starts over.
@@ -2837,7 +2941,7 @@ export default function Player(props) {
       await autoAdvance(false)
       return
     }
-    await stopSession()
+    await closeStream(false, true)
     router.back()
   }
   // playbackFallback.js picks the step for a playback error: a Silo stream reconnects, a channel recovers, a
@@ -2871,6 +2975,7 @@ export default function Player(props) {
       reconnecting: my.reconnect.reconnecting,
       code: err.code,
       type: err.type,
+      stalled: err.kind === 'stall',
       played: engine.hasMoved(),
       skipTo: s.preroll ? my.list[my.listPos + 1] : null,
       audioOnly: !!source && !(source.MediaStreams || []).some((x) => x.Type === 'Video'),
@@ -2883,7 +2988,8 @@ export default function Player(props) {
     })
     if (step.step === 'ignore') return
     if (step.step === 'reconnect') return my.reconnect.lost(err.message || `error ${err.code || 'timeout'}`)
-    if (step.step === 'recover') return my.recovery.recover('source-error')
+    // On Roku a stream that never moved is one the server couldn't make, so opening it again wouldn't help.
+    if (step.step === 'recover') return my.recovery.recover(step.trigger || (isRoku() && !engine.hasMoved() ? 'start-error' : 'source-error'))
     if (step.step === 'skip') {
       playAdjacent({ Id: my.list[my.listPos + 1] }, 1, false)
       return
@@ -2987,7 +3093,7 @@ export default function Player(props) {
     if (my.closing) return
     my.closing = true
     my.recovery.abandon('the viewer left the player')
-    await stopSession(finished)
+    await closeStream(finished)
     // Leaving a slideshow's own video leaves the slideshow too.
     if (props.slideshow) props.slideshow.onExit()
     else router.back()
@@ -3095,7 +3201,7 @@ export default function Player(props) {
       my.recovery.setPaused(false)
       my.recovery.update({ playing: true, buffering: false })
       my.reconnect.playing()
-      bitmapSubs.setPaused(false, my.pos)
+      bitmapSubs.setPaused(false, my.pos - my.subDelay)
       channelPlaying()
       engine.setMediaPlaybackState(false)
       // On webOS 3 the video wants the memory, so the pictures of the pages hidden under the player are freed
@@ -3125,7 +3231,7 @@ export default function Player(props) {
       if (s.pauseInfo && !my.held && s.osd && s.panel === 'none') hideOsd()
       my.recovery.setPaused(true)
       my.reconnect.interrupted()
-      bitmapSubs.setPaused(true, my.pos)
+      bitmapSubs.setPaused(true, my.pos - my.subDelay)
       engine.setMediaPlaybackState(true)
       if (my.startReported && !my.stopped) playback.reportProgress(posTicks(), { isPaused: true, eventName: 'pause' })
     }),
@@ -3293,6 +3399,11 @@ export default function Player(props) {
     if (gone) return
     setupLifecycle()
     every(checkSiloToken, SILO_RENEWAL_CHECK_MS)
+    // A paused live stream sends no time updates, but its rewind window keeps growing, so the
+    // rewind buttons can come up while it waits.
+    every(() => {
+      if (s.isLive && s.paused && !s.loading && !my.stopped) updateLiveWindow(my.pos)
+    }, 1000)
     // A route without a start position starts where the item was left.
     const given = props.startPositionTicks != null && props.startPositionTicks !== ''
     const ticks = props.resume === false ? 0 : given ? Number(props.startPositionTicks) || 0 : null
@@ -3321,7 +3432,8 @@ export default function Player(props) {
     my.sleep.clear()
     my.secGen++
     my.recovery.abandon('the viewer left the player')
-    if (!my.stopped) stopSession()
+    const stop = stopSession()
+    if (my.leftAt) userDataSync.publish(my.leftAt.id, my.leftAt.patch)
     if (my.live) my.live.dispose()
     if (my.rec) my.rec.dispose()
     disposeTextSource()
@@ -3329,9 +3441,9 @@ export default function Player(props) {
     if (my.offMedia) my.offMedia()
     engine.setServerSeek(null)
     playback.releaseEndedOnServer()
-    // Home and the rows refresh what was watched, and a viewer in a room or a group goes back to its dialog over
-    // the page, where they can rejoin. Another player taking this one's place doesn't.
-    browseRefresh({ played: true })
+    // Home and the rows refresh what was watched once the server has it, and a viewer in a room or a group goes back
+    // to its dialog over the page, where they can rejoin. Another player taking this one's place doesn't.
+    closePlayback(stop).then(() => browseRefresh({ played: true }))
     if (party.inPartyOrGroup()) {
       setTimeout(() => {
         const route = router.currentRoute
@@ -3357,7 +3469,8 @@ export default function Player(props) {
         if (errorScreen()) return exit()
         // Not on a panel or a dialog over it, whose own controls take their clicks.
         if (props.slideshow || my.zone === 'skip' || s.panel !== 'none' || s.dialog) return
-        togglePlay()
+        if (kids) showOsd()
+        else togglePlay()
       }}
       onEnter={() => {
         // The error screen's one control is Go Back.
@@ -3366,7 +3479,7 @@ export default function Player(props) {
           return true
         }
         if (my.zone !== 'page') return true
-        if (props.slideshow) showOsd()
+        if (props.slideshow || kids) showOsd()
         else togglePlay()
         return true
       }}
@@ -3503,34 +3616,51 @@ export default function Player(props) {
         height={s.subH}
       />
 
-      <PlayerOsd
-        ref={(n) => (refs.controls = n)}
-        fetching={s.fetching}
-        shown={osdShown()}
-        dim={osdDim()}
-        head={s.osdHead}
-        slots={osdSlots()}
-        progress={progress()}
-        buffered={s.buffered}
-        marks={osdMarks()}
-        live={osdLive()}
-        buttons={osdBtns()}
-        tp={s.osdTp}
-        pos={shownPosition() * 1000}
-        dur={s.dur * 1000}
-        step={s.stepSec}
-        seeking={s.seeking}
-        onOsdKey={onOsdKey}
-        onScrub={onScrub}
-        onProgressEnter={onProgressEnter}
-        onOsdPointer={pointOsd}
-        onSeekAt={(f) => {
-          if (!(s.dur > 0)) return
-          seekTo(f * s.dur)
-        }}
-        onOsdAction={onOsdAction}
-        onOsdEdge={onOsdEdge}
-      />
+      {kids ? (
+        <KidsPlayerOsd
+          ref={(n) => (refs.controls = n)}
+          shown={osdShown()}
+          dim={osdDim()}
+          head={kidsView() && kidsView().head}
+          progress={progress()}
+          paused={s.paused}
+          words={kidsView() && kidsView().words}
+          language={kidsView() && kidsView().language}
+          next={kidsView() && kidsView().next}
+          onKidsAction={onKidsAction}
+          onKidsKey={bumpOsd}
+          onKidsPointer={pointOsd}
+        />
+      ) : (
+        <PlayerOsd
+          ref={(n) => (refs.controls = n)}
+          fetching={s.fetching}
+          shown={osdShown()}
+          dim={osdDim()}
+          head={s.osdHead}
+          slots={osdSlots()}
+          progress={progress()}
+          buffered={s.buffered}
+          marks={osdMarks()}
+          live={osdLive()}
+          buttons={osdBtns()}
+          tp={s.osdTp}
+          pos={shownPosition() * 1000}
+          dur={s.dur * 1000}
+          step={s.stepSec}
+          seeking={s.seeking}
+          onOsdKey={onOsdKey}
+          onScrub={onScrub}
+          onProgressEnter={onProgressEnter}
+          onOsdPointer={pointOsd}
+          onSeekAt={(f) => {
+            if (!(s.dur > 0)) return
+            seekTo(f * s.dur)
+          }}
+          onOsdAction={onOsdAction}
+          onOsdEdge={onOsdEdge}
+        />
+      )}
 
       <view width={1920} height={1080} transition={tx({ alpha: { duration: pauseShown() ? 300 : 0, easing: 'ease' } })} alpha={pauseShown() ? 1 : 0}>
         <view width={1920} height={1080} colorLeft="#000000d9" colorRight="#0000004d" />
@@ -3581,7 +3711,7 @@ export default function Player(props) {
 
       <SubtitleFetchIndicator standalone show={s.fetching && !osdShown() && !s.loading && !s.error} />
 
-      <SkipPrompt ref={(n) => (refs.skip = n)} show={skipShown()} prompt={s.skip} skipSegment={skipSegment} />
+      <SkipPrompt ref={(n) => (refs.skip = n)} show={skipShown()} prompt={s.skip} skipSegment={skipSegment} bottom={kids ? 660 : undefined} />
 
       <NextUpCard ref={(n) => (refs.nextup = n)} show={nextUpShown()} card={s.nextCard} countdown={s.nextCount} onNextUp={onNextUp} />
 

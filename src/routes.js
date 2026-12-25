@@ -5,13 +5,13 @@ import { lazy } from 'solid-js'
 import { defineRoutes } from './app/router.js'
 import Startup from './pages/Startup.jsx'
 import Home from './pages/Home.jsx'
-import PinGate from './pages/Shell/PinGate.jsx'
 
 // Details and its styles were a fifth of the code webOS compiled before its first frame, and a
-// signed-in launch never shows sign-in or the setup wizard, so they load lazily too. App's Quick
-// Look draws this same Details, and App loads it in the background once Home has shown.
+// signed-in launch seldom shows sign-in, the PIN gate or the setup wizard, so they load lazily too.
+// App's Quick Look draws this same Details, and App loads it in the background once Home has shown.
 export const Details = lazy(() => import('./pages/Details/Details.jsx'))
 const Login = lazy(() => import('./pages/Login.jsx'))
+const PinGate = lazy(() => import('./pages/Shell/PinGate.jsx'))
 const SetupWizard = lazy(() => import('./pages/Shell/SetupWizard.jsx'))
 
 const Trailer = lazy(() => import('./pages/Details/Trailer.jsx'))
@@ -24,8 +24,6 @@ const Player = lazy(() => import('./pages/Player/Player.jsx'))
 const SeerrDiscover = lazy(() => import('./pages/Seerr/Discover.jsx'))
 const SeerrRequests = lazy(() => import('./pages/Seerr/Requests.jsx'))
 const SeerrBrowse = lazy(() => import('./pages/Seerr/Browse.jsx'))
-const SeerrPerson = lazy(() => import('./pages/Seerr/Person.jsx'))
-const SeerrCollection = lazy(() => import('./pages/Seerr/Collection.jsx'))
 const MusicLibrary = lazy(() => import('./pages/Music/MusicLibrary.jsx'))
 const NowPlaying = lazy(() => import('./pages/Music/NowPlaying.jsx'))
 const LiveTV = lazy(() => import('./pages/LiveTV/LiveTV.jsx'))
@@ -37,6 +35,7 @@ const Books = lazy(() => import('./pages/Media/Books.jsx'))
 const Reader = lazy(() => import('./pages/Media/Reader.jsx'))
 const Settings = lazy(() => import('./pages/Settings/Settings.jsx'))
 const Games = lazy(() => import('./pages/Games/Games.jsx'))
+const KidsWall = lazy(() => import('./pages/Kids/KidsWall.jsx'))
 const GameSystem = lazy(() => import('./pages/Games/GameSystem.jsx'))
 const GameDetails = lazy(() => import('./pages/Games/GameDetails.jsx'))
 const GamePlayer = lazy(() => import('./pages/Games/GamePlayer.jsx'))
@@ -61,11 +60,9 @@ defineRoutes([
   { path: '/search', component: Search },
   { path: '/seerr', component: SeerrDiscover, keepAlive: true },
   { path: '/seerr/requests', component: SeerrRequests, keepAlive: true },
-  // A title only Seerr knows opens on Details.
+  // A title, person or collection only Seerr knows opens on Details.
   { path: '/seerr/item/:mediatype/:id', component: Details, keepAlive: true },
   { path: '/seerr/browse/:kind/:mediatype/:itemid', component: SeerrBrowse, keepAlive: true },
-  { path: '/seerr/person/:id', component: SeerrPerson, keepAlive: true },
-  { path: '/seerr/collection/:id', component: SeerrCollection, keepAlive: true },
   { path: '/settings', component: Settings },
   { path: '/player/:id', component: Player },
   { path: '/livetv', component: LiveTV, keepAlive: true },
@@ -83,6 +80,7 @@ defineRoutes([
   { path: '/games/item/:lib/:id', component: GameDetails, keepAlive: true },
   { path: '/games/play/:lib/:id', component: GamePlayer },
   { path: '/games/:id', component: Games, keepAlive: true },
+  { path: '/kids/:kind', component: KidsWall, keepAlive: true },
   // Watch Parties open as a dialog over the page (App's beforeEach), the route only names it.
   { path: '/party', component: WatchParty },
 ])

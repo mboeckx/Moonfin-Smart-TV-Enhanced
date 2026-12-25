@@ -24,7 +24,7 @@ import { OverNav } from '../layers.jsx'
 
 // With `overlay`, it's the keyboard every text field opens, drawn over the whole screen and the nav
 // in the Keyboard Style setting's look. The holder calls open({value, purpose, password, maxLength,
-// recents, suggestionsBuilder, onExitTop}) on its node, then setFocus(). It hears
+// recents, suggestionsBuilder, onExitTop}) on its node, then setFocus(), and can read top(). It hears
 // onKeyboardChange(text, cursor) and onKeyboardClose(submitted), and moves focus away itself then.
 // Keyboard Style Native never opens this keyboard: the holder hands its field to the TV's own
 // keyboard, and picking Native in the style picker calls onKeyboardNative() to do the same.
@@ -607,6 +607,8 @@ function OverlayKeyboard(props) {
         ref={(n) => {
           n.open = open
           n.close = close
+          // Where the keys start on the stage, 1080 while it's closed, for a holder to keep its field above.
+          n.top = () => (f().show ? f().top : 1080)
           if (props.ref) props.ref(n)
         }}
         alpha={f().show || 0}

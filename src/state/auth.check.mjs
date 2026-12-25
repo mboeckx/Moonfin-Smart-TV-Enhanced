@@ -49,13 +49,14 @@ const STUBS = {
     export const siloServerKey = (u) => u
     export const loadSiloSessions = async () => { globalThis.__sessionsLoaded = true }
     export const siloSessionFor = (server, token) => (globalThis.__siloSessions || []).find((s) => s.server === server && (s.tokens.accessToken === token || s.aliases.includes(token))) || null`,
-  'services/notificationPrefs.js': `export const syncNotificationPrefs = async () => {}`,
   'utils/signInPin.js': noop(['noteProvedSignIn']),
   'state/settingsSync.js': `export const flushes = (globalThis.__flushes = [])
     export const flushSettingsPush = async () => { flushes.push(globalThis.__auth.token) }`,
   'state/store.js': `const s = (globalThis.__store = {}); export const getStore = () => s`,
   'state/audioPlayer.js': `export const audio = { active: false }\nexport const stop = () => {}`,
   'state/shell/access.js': noop(['stopAccess']),
+  'state/serverEvents.js': noop(['stopServerEvents']),
+  'state/serverThemes.js': `export const hydrateServerThemes = async (url) => { globalThis.__hydrated = url }`,
   'app/router.js': `export const router = {}`,
 }
 
@@ -108,6 +109,18 @@ const test = async (name, fn) => {
     console.log(`FAIL ${name}\n  ${e.message}`)
   }
 }
+
+await test('Startup hydrates the pinned server without switching accounts or contacting it', async () => {
+  const ids = await seed()
+  await msm.setActiveServer(ids.silo, 'main')
+  const settings = { customThemeId: 'community', autoLoginBehavior: 'currentUser', autoLoginServerId: ids.jf, autoLoginUserId: 'jf' }
+  await auth.hydrateStartupThemes(settings)
+  assert.equal(globalThis.__hydrated, JELLYFIN)
+  assert.equal((await msm.getActiveServer()).userId, 'main')
+  globalThis.__hydrated = null
+  await auth.hydrateStartupThemes({ ...settings, alwaysAuthenticate: true })
+  assert.equal(globalThis.__hydrated, null)
+})
 
 for (const who of ['main', 'kid']) {
   await test(`Sign Out on the ${who} profile removes the whole Silo account and ends its login once`, async () => {
@@ -165,6 +178,41 @@ await test('Adding a Silo household leaves the signed-in user active until the p
   assert.equal(globalThis.__store.userId, 'jf')
   assert.equal(globalThis.__auth.userId, 'jf')
   assert.equal((await msm.getActiveServer()).userId, 'jf')
+})
+
+await test('A switch to a Silo profile whose PIN was set on another device leads to the PIN, not the sign-in', async () => {
+  const ids = await seed()
+  const { api } = await import('../services/jellyfinApi.js')
+  const read = api.getUserConfiguration
+  // Silo refuses to give out a locked profile's settings until its PIN is entered.
+  api.getUserConfiguration = async () => {
+    throw Object.assign(new Error('locked'), { code: 'profile_verification_required' })
+  }
+  try {
+    await signInAs(ids.silo, 'kid')
+    assert.equal((await msm.getActiveServer()).siloHasPin, true)
+    // Found locked even when saving that fails.
+    const saved = { ...(await msm.getActiveServer()), siloHasPin: false }
+    assert.equal(auth.siloProfileLocked(saved), true)
+    assert.equal(auth.siloProfileLocked({ ...saved, serverId: 'another server' }), false)
+  } finally {
+    api.getUserConfiguration = read
+  }
+})
+
+await test('A Silo profile follows a PIN removed on another device, and keeps its flag when Silo does not answer', async () => {
+  const ids = await seed()
+  await signInAs(ids.silo, 'kid')
+  await auth.saveSiloHasPin(ids.silo, 'kid', true)
+  assert.equal((await msm.getActiveServer()).siloHasPin, true)
+  await auth.saveSiloHasPin(ids.silo, 'kid', null)
+  assert.equal((await msm.getActiveServer()).siloHasPin, true)
+  await auth.saveSiloHasPin(ids.silo, 'other', false)
+  assert.equal((await msm.getActiveServer()).siloHasPin, true)
+  await auth.saveSiloHasPin('another server', 'kid', false)
+  assert.equal((await msm.getActiveServer()).siloHasPin, true)
+  await auth.saveSiloHasPin(ids.silo, 'kid', false)
+  assert.equal((await msm.getActiveServer()).siloHasPin, false)
 })
 
 await test('Back from a locked profile returns to the account from before, once', async () => {

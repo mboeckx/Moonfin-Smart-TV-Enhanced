@@ -268,7 +268,8 @@ const request = async (endpoint, options = {}) => {
 				'Content-Type': 'application/json',
 				...options.headers
 			},
-			body: options.body ? JSON.stringify(options.body) : undefined
+			// rawBody goes out as is, for the picture upload's base64 text.
+			body: options.rawBody !== undefined ? options.rawBody : options.body ? JSON.stringify(options.body) : undefined
 		}, options.timeoutMs || DEFAULT_TIMEOUT_MS);
 	} catch (err) {
 		const typed = new Error(err.message);
@@ -632,6 +633,13 @@ export const api = {
 
 	getUserConfiguration: () => readCurrentUser(),
 
+	// Jellyfin and Emby read the picture as base64 text. Always the signed-in user's own, since Emby quietly changes the
+	// caller's picture when a non-admin names someone else. The user is read fresh afterwards for the new image tag.
+	uploadUserImage: async (base64, contentType) => {
+		await request(`/Users/${currentUser}/Images/Primary`, {method: 'POST', rawBody: base64, headers: {'Content-Type': contentType}});
+		userRead = null;
+	},
+
 	getCurrentUser: () => request('/Users/Me'),
 
 	// The Moonfin plugin's answer to whether the user's access schedule lets them in, judged on
@@ -725,8 +733,8 @@ export const api = {
 	search: (query, limit = 240, types = searchTypes(serverType)) =>
 		request(`${userRoutes.items()}searchTerm=${encodeURIComponent(query)}&Limit=${limit}&Recursive=true&IncludeItemTypes=${types}&Fields=PrimaryImageAspectRatio,ProductionYear,AlbumArtist,SeriesName,ParentIndexNumber,IndexNumber,ProviderIds,UserData,OfficialRating&EnableTotalRecordCount=false`),
 
-	searchPeople: (query, limit = 24) =>
-		request(`/Persons?searchTerm=${encodeURIComponent(query)}&Limit=${limit}&Fields=PrimaryImageAspectRatio`, {timeoutMs: PEOPLE_SEARCH_TIMEOUT_MS}),
+	searchPeople: (query, limit = 24, fields = 'PrimaryImageAspectRatio') =>
+		request(`/Persons?searchTerm=${encodeURIComponent(query)}&Limit=${limit}&Fields=${fields}`, {timeoutMs: PEOPLE_SEARCH_TIMEOUT_MS}),
 
 	getSeasons: (seriesId) =>
 		request(`/Shows/${seriesId}/Seasons?UserId=${currentUser}&Fields=PrimaryImageAspectRatio,ChildCount,SpecialFeatureCount`),
@@ -1112,8 +1120,6 @@ const plexApiFor = (readUrl, readToken, readUserId) => withEveryMethod(createPle
 	getUserName: () => savedUserName(readUrl(), readUserId())
 }), methodNames);
 
-const plexMethods = plexApiFor(() => currentServer, () => accessToken, () => currentUser);
-
 const siloApiFor = (readUrl, readToken, readUserId) => withEverySiloMethod(createSiloApi({
 	getBaseUrl: readUrl,
 	getToken: readToken,
@@ -1121,8 +1127,6 @@ const siloApiFor = (readUrl, readToken, readUserId) => withEverySiloMethod(creat
 	getDeviceInfo,
 	platform: platformTag
 }), methodNames);
-
-const siloMethods = siloApiFor(() => currentServer, () => accessToken, () => currentUser);
 
 // The Silo apis built for other servers (and profiles), oldest first.
 const siloApis = new Map();
@@ -1133,14 +1137,22 @@ onSiloTokensRotated((session, previousToken) => {
 	if (accessToken === previousToken && siloServerKey(currentServer) === session.server) accessToken = session.tokens.accessToken;
 });
 
-const METHODS_BY_TYPE = {plex: plexMethods, silo: siloMethods};
+// Built on the first sign-in to a server of that type, so launch doesn't build the ones it won't use.
+const API_BUILDERS = {plex: plexApiFor, silo: siloApiFor};
+const methodsByType = {};
+const methodsFor = (type) => {
+	const build = API_BUILDERS[type];
+	if (!build) return jellyfinMethods;
+	if (!methodsByType[type]) methodsByType[type] = build(() => currentServer, () => accessToken, () => currentUser);
+	return methodsByType[type];
+};
 let activeMethods = jellyfinMethods;
 
 // The api object everything imports stays the same object, with its methods swapped for the kind of server signed in.
 const applyServerType = () => {
 	if (serverType === 'plex') registerPlexServer(currentServer, accessToken);
 	if (serverType === 'silo') registerSiloServer(currentServer);
-	const wanted = METHODS_BY_TYPE[serverType] || jellyfinMethods;
+	const wanted = methodsFor(serverType);
 	if (wanted === activeMethods) return;
 	activeMethods = wanted;
 	// Plex and Silo add methods Jellyfin doesn't have, and those have to go again.

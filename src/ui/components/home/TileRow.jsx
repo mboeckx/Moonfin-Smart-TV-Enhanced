@@ -7,12 +7,12 @@ import { theme } from '../../theme.js'
 import { hex } from '../../color.js'
 import { cssShift, fontFor, uiFont } from '../../text.js'
 import { pointerFocus } from '../../../app/pointer.js'
+import { clampIndex } from '../../../utils/profileCarousel.js'
 
 // One of Home's tile rows: Seerr's genre, shortcut, studio and network tiles, or a game library's
 // recent games as box art cards with the focused game's description under them in a Modern look.
-// The lane glides the focused card to its leading edge. Left from the first card goes to the
-// sidebar, or wraps to the last with the top bar, and Right from the last wraps to the first. The
-// page hears onRowFocus once focus has rested 50ms. Props as MediaRow's.
+// The lane glides the focused card to its leading edge. The page hears onRowFocus once focus has
+// rested 50ms. Props as MediaRow's.
 
 const FOCUS_ITEM_MS = 50
 const MARGIN = 450
@@ -22,14 +22,34 @@ const titleFont = () => uiFont('bold')
 
 function TileCard(props) {
   const c = () => props.card
+  const [failed, setFailed] = createSignal(false)
+  const logo = () => c().kind === 'logo'
   return (
     <view x={c().x} width={c().w} height={c().h} pivot={0.5} scale={props.focused ? 1.05 : 1} transition={{ scale: { duration: 150, easing: 'ease' } }}>
       <view width={c().w} height={c().h} borderRadius={8} color={props.look.surface} />
       <Show when={c().image && c().kind === 'tile'}>
         <view x={3} y={3} width={c().w - 6} height={c().h - 6} borderRadius={5} src={c().image} textureOptions={COVER} />
       </Show>
-      <Show when={c().image && c().kind === 'logo'}>
-        <view x={27} y={27} width={c().w - 54} height={c().h - 54} src={c().image} textureOptions={CONTAIN} />
+      <Show when={c().image && logo() && !failed()}>
+        <view x={27} y={27} width={c().w - 54} height={c().h - 54} src={c().image} textureOptions={CONTAIN} onEvent={{ failed: () => setFailed(true) }} />
+      </Show>
+      {/* A studio or network whose logo doesn't load shows its name. */}
+      <Show when={logo() && (!c().image || failed())}>
+        <text
+          x={24}
+          y={c().h / 2}
+          mountY={0.5}
+          fontFamily={c().nameFont}
+          fontSize={24}
+          lineHeight={33}
+          maxWidth={c().w - 48}
+          maxLines={2}
+          contain="width"
+          textAlign="center"
+          color={props.look.onSurface}
+        >
+          {c().name}
+        </text>
       </Show>
       <Show when={c().kind === 'tile'}>
         <view x={3} y={c().h - 68} width={c().w - 6} height={65} borderRadius={[0, 0, 5, 5]} colorTop="#00000000" colorBottom="#000000d9" />
@@ -90,16 +110,17 @@ export default function TileRow(props) {
     return true
   }
   const move = (to) => {
-    if (to === cur() || to < 0 || to >= cards().length) return
-    setCur(to)
-    if (props.onRowCur) props.onRowCur(props.row.key, to)
+    const at = clampIndex(to, cards().length)
+    if (at === cur()) return
+    setCur(at)
+    if (props.onRowCur) props.onRowCur(props.row.key, at)
     settle()
   }
   return (
     <view
       ref={(n) => {
         self = n
-        n.focusIndex = (i) => setCur(Math.max(0, Math.min(i, cards().length - 1)))
+        n.focusIndex = (i) => setCur(clampIndex(i, cards().length))
         n.cur = cur
         if (props.ref) props.ref(n)
       }}
@@ -113,11 +134,10 @@ export default function TileRow(props) {
       onLeft={() => {
         if (cur() > 0) move(cur() - 1)
         else if (props.leftNav) return false
-        else move(cards().length - 1)
         return true
       }}
       onRight={() => {
-        move(cur() < cards().length - 1 ? cur() + 1 : 0)
+        move(cur() + 1)
         return true
       }}
       onEnter={() => {

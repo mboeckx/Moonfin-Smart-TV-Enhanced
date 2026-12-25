@@ -1,10 +1,10 @@
 // Nouveau's page laid out at 1920x1080 as plain lists the page draws. One column: the hero, then a
 // band per section, each 64px apart and the details footer 80px down, with 80px under the last.
 import { cssShift, fontFor } from '../../../ui/text.js'
-import { textWidth, wrapLines } from '../../../ui/components/details/measure.js'
+import { taglineBlock, textWidth } from '../../../ui/components/details/measure.js'
 import { ratingsRow } from '../modern/hero.js'
 import { drawStatusPill, seerrPill, statusPillH, statusPillW, upcomingPill } from '../statusPill.js'
-import { OVERVIEW_W, overviewHeight, shrinkRow } from './geometry.js'
+import { overviewHeight, shrinkRow } from './geometry.js'
 
 export const HERO_W = 680
 const BADGE_SIZE = 12
@@ -42,17 +42,6 @@ const wrapSpaced = (str, size, weight, spacing, maxW) => {
   return lines
 }
 
-// The overview box: three lines of plain copy, or a focusable box with Read More under it. Its 2px
-// focus border takes a pixel of padding off each side, so the page under it moves up 2px while it
-// holds focus.
-export const overviewBox = (prose) => {
-  const plain = wrapLines(prose, 18, 'regular', OVERVIEW_W).length
-  const canToggle = plain > 3
-  const textW = canToggle ? OVERVIEW_W - 36 : OVERVIEW_W
-  const lines = canToggle ? wrapLines(prose, 18, 'regular', textW).length : plain
-  return { canToggle, textW, lines }
-}
-
 // The hero column. `d` is what the page worked out about the item, and the result is the draw
 // lists, where the overview and the action row go, and where the hero ends.
 export const layoutHero = (d, t) => {
@@ -66,23 +55,28 @@ export const layoutHero = (d, t) => {
     y += 14.5 + 17
   } else if (d.reserveGenres) y += 31.5
 
-  // The branding: the title, the logo, or a season's series logo with its own name beside it.
-  if (!d.logo) {
-    const lines = wrapSpaced(d.name, 41, 'bold', -0.9, HERO_W)
+  // Up to two lines, the second cut short when there are more.
+  const twoLines = (k, lines, x, top, size, lh, ls, maxw) =>
     lines.slice(0, 2).forEach((ln, i) => {
       const last = i === 1 && lines.length > 2
-      text(o, `title${i}`, x0, y + i * 41.82, ln, 41, 'bold', ink(1, '#ffffffff'), { lh: 41.82, ls: -0.9, maxw: last ? HERO_W : 0, ellipsis: last })
+      text(o, `${k}${i}`, x, top + i * lh, ln, size, 'bold', ink(1, '#ffffffff'), { lh, ls, maxw: last ? maxw : 0, ellipsis: last })
     })
+  // The branding: the title, the logo, or a season's or episode's series logo with its own name beside it.
+  if (!d.logo) {
+    const lines = wrapSpaced(d.name, 41, 'bold', -0.9, HERO_W)
+    twoLines('title', lines, x0, y, 41, 41.82, -0.9, HERO_W)
     y += Math.min(2, lines.length) * 41.82
   } else {
     const L = d.logo
-    if (d.isSeason) {
+    if (d.companion) {
       const k = L.w ? Math.min(1, 201 / L.w, 80 / L.h) : 0
       const w = L.w * k
       const h = L.h * k
       if (w) o.imgs.push({ k: 'logo', x: x0, y: y + (106 - h) / 2, w, h, src: L.url, fit: 'contain' })
       const tx = x0 + (w ? w + 18 : 0)
-      text(o, 'companion', tx, y + (106 - 31.5) / 2, d.name, 30, 'bold', ink(1, '#ffffffff'), { lh: 31.5, ls: -0.6, maxw: 480 - (tx - x0), ellipsis: true })
+      const maxw = 480 - (tx - x0)
+      const lines = wrapSpaced(d.name, 30, 'bold', -0.6, maxw)
+      twoLines('companion', lines, tx, y + (106 - Math.min(2, lines.length) * 31.5) / 2, 30, 31.5, -0.6, maxw)
     } else if (L.w) {
       const k = Math.min(1, 480 / L.w, 106 / L.h)
       const w = L.w * k
@@ -165,6 +159,11 @@ export const layoutHero = (d, t) => {
   if (!d.isPerson && d.ratings.length) {
     y += 15
     y += ratingsRow(o, d.ratings, x0, y, HERO_W, d.ratingStyle, t)
+  }
+
+  if (d.tagline) {
+    y += 20
+    y += taglineBlock(d.tagline, 19, 27, HERO_W).draw(o, x0, y, ink(0.82, '#ffffffd1'))
   }
 
   let overview = null

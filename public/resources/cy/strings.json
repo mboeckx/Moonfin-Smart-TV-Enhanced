@@ -68,7 +68,7 @@
     "Backdrops": "Cefndiroedd",
     "Background Backdrops": "Cefndir Cefndir",
     "Background Color": "Lliw Cefndir",
-    "Banner": "Baner",
+    "Media bar style": "Baner",
     "Behavior": "Ymddygiad",
     "Biography": "Bywgraffiad Biography I thank Mr",
     "Bitrate": "Cyfradd didau",
@@ -541,7 +541,7 @@
     "Show Genres Button": "Botwm Dangos Genres",
     "Show Genres rows in Home Sections.": "Dangos rhesi Genres yn Adrannau Cartref.",
     "Show Less": "Dangos Llai",
-    "Show Libraries in Toolbar": "Dangos Llyfrgelloedd yn y Bar Offer",
+    "Show Libraries Button": "Dangos Llyfrgelloedd yn y Bar Offer",
     "Show MDBList and TMDB ratings": "Dangos graddfeydd MDBList a TMDB",
     "Show Media Details": "Dangos Manylion y Cyfrwng",
     "Show More": "Dangos Mwy",
@@ -1031,5 +1031,10 @@
     "This theme couldn't be loaded.": "Methwyd â llwytho'r thema hon.",
     "Syncing playback to {groupName}": "Wrthi'n cysoni chwarae yn ôl i {groupName}",
     "SyncPlay Group": "Grŵp SyncPlay",
-    "Options": "Opsiynau"
+    "Options": "Opsiynau",
+    "Replay": "Ailchwarae",
+    "Born {date}": "Ganwyd {date}",
+    "Died {date}": "Bu farw {date}",
+    "Age {age}": "Oedran {age}",
+    "Track {number}": "Traciwch {number}"
 }
